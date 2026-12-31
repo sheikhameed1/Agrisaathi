@@ -35,3 +35,9 @@ def test_key_queries_reference_farmer_ownership() -> None:
     constraints = load_queries("constraints.sql")
     for qname in ("list_active_constraints", "get_constraint_by_id", "remove_constraint"):
         assert "farmer_id = %(farmer_id)s" in constraints[qname], f"{qname} missing farmer_id isolation"
+
+
+def test_chat_messages_have_stable_turn_timestamps_and_order() -> None:
+    chat = load_queries("chat.sql")
+    assert "clock_timestamp()" in chat["insert_chat_message"]
+    assert "CASE role WHEN 'assistant' THEN 0 ELSE 1 END" in chat["list_recent_chat_messages"]

@@ -1,13 +1,13 @@
 -- name: insert_chat_message
-INSERT INTO chat_messages (farmer_id, plot_id, role, content, safety_flag, metadata)
-VALUES (%(farmer_id)s, %(plot_id)s, %(role)s, %(content)s, %(safety_flag)s, %(metadata)s::jsonb)
+INSERT INTO chat_messages (farmer_id, plot_id, role, content, safety_flag, metadata, created_at)
+VALUES (%(farmer_id)s, %(plot_id)s, %(role)s, %(content)s, %(safety_flag)s, %(metadata)s::jsonb, clock_timestamp())
 RETURNING id, farmer_id, plot_id, role, content, safety_flag, metadata, created_at;
 
 -- name: list_recent_chat_messages
 SELECT id, farmer_id, plot_id, role, content, safety_flag, metadata, created_at
 FROM chat_messages
 WHERE farmer_id = %(farmer_id)s
-ORDER BY created_at DESC
+ORDER BY created_at DESC, CASE role WHEN 'assistant' THEN 0 ELSE 1 END
 LIMIT %(limit)s;
 
 -- name: insert_tool_log

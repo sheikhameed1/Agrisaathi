@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
+from app.api.v1 import health
 from app.core.config import Settings, get_settings
 from app.main import create_app
 
@@ -60,3 +61,14 @@ async def test_health_endpoint_returns_ok(monkeypatch: pytest.MonkeyPatch) -> No
     assert "X-Request-ID" in resp.headers
     assert resp.headers["X-Content-Type-Options"] == "nosniff"
     get_settings.cache_clear()
+
+
+async def test_readiness_rejects_database_without_pgvector(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _db_without_pgvector() -> dict[str, object]:
+        return {"database": "ok", "pgvector": False}
+
+    monkeypatch.setattr(health, "check_db_readiness", _db_without_pgvector)
+
+    response = await health.ready()
+
+    assert response.status_code == 503

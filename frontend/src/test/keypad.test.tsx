@@ -13,7 +13,7 @@ describe("LargePinKeypad", () => {
     fireEvent.click(screen.getByRole("button", { name: "Backspace" }));
     expect(onChange).toHaveBeenCalledWith("1");
 
-    fireEvent.click(screen.getByRole("button", { name: "C" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear PIN" }));
     expect(onChange).toHaveBeenCalledWith("");
   });
 });

@@ -26,7 +26,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if settings.gemini_api_key.strip():
         logger.info("Gemini chat enabled with model %s", settings.gemini_model)
     else:
-        logger.warning("GEMINI_API_KEY is not configured; deterministic chat fallback is enabled")
+        logger.warning("GEMINI_API_KEY is not configured; chat requests will report AI unavailable")
     try:
         await init_pool(
             dsn=settings.database_url,

@@ -14,6 +14,15 @@ class MarketRepository:
     def __init__(self, conn: AsyncConnection) -> None:
         self.conn = conn
 
+    async def get_agmarknet_commodity(self, crop: str) -> str | None:
+        async with self.conn.cursor() as cur:
+            await cur.execute(
+                get_query("market.sql", "get_agmarknet_commodity"),
+                {"crop": crop},
+            )
+            row = await cur.fetchone()
+            return row["agmarknet_commodity"] if row else None
+
     async def upsert_prices(self, rows: list[dict[str, Any]]) -> int:
         if not rows:
             return 0
@@ -331,6 +340,7 @@ class ChatRepository:
             return await cur.fetchone()
 
     async def list_recent(self, farmer_id: UUID, limit: int = 20) -> list[dict[str, Any]]:
+        """Return recent messages oldest-to-newest, including deterministic same-time turn order."""
         async with self.conn.cursor() as cur:
             await cur.execute(
                 get_query("chat.sql", "list_recent_chat_messages"),

@@ -28,6 +28,7 @@ async def ready() -> JSONResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"status": "not_ready", "database": "error", "pgvector": False},
         )
-    overall = "ready" if db_status["database"] == "ok" else "not_ready"
+    is_ready = db_status["database"] == "ok" and db_status["pgvector"] is True
+    overall = "ready" if is_ready else "not_ready"
     code = status.HTTP_200_OK if overall == "ready" else status.HTTP_503_SERVICE_UNAVAILABLE
     return JSONResponse(status_code=code, content={"status": overall, **db_status})

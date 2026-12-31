@@ -41,17 +41,25 @@ class MarketWeatherService:
         refresh: bool = False,
     ) -> list[dict[str, Any]]:
         target_district = district or self.settings.default_district
-        if refresh and self.settings.data_gov_api_key:
+        if refresh and self.settings.data_gov_api_key.strip():
             try:
+                api_commodity = (
+                    await self.market_repo.get_agmarknet_commodity(commodity)
+                    if commodity
+                    else None
+                )
                 live = await self.agmarknet.fetch_prices(
                     state=self.settings.default_state,
                     district=target_district,
-                    commodity=commodity,
+                    commodity=api_commodity or commodity,
                 )
                 if live:
                     await self.market_repo.upsert_prices(live)
             except Exception as exc:
-                logger.warning("AGMARKNET refresh failed, serving saved DB copy: %s", exc)
+                logger.warning(
+                    "AGMARKNET refresh failed (%s); serving saved DB copy",
+                    type(exc).__name__,
+                )
 
         rows = await self.market_repo.list_latest_prices(district=target_district, commodity=commodity)
         today = date.today()
@@ -82,7 +90,10 @@ class MarketWeatherService:
                 )
                 row = await self.weather_repo.insert_snapshot(live)
             except Exception as exc:
-                logger.warning("Open-Meteo fetch failed, serving saved snapshot if any: %s", exc)
+                logger.warning(
+                    "Open-Meteo fetch failed (%s); serving saved snapshot if any",
+                    type(exc).__name__,
+                )
 
         rules = evaluate_field_rules(weather_row=row, settings=self.settings)
         return {

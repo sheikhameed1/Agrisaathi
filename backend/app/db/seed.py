@@ -27,6 +27,12 @@ def run_seed(database_url: str | None = None, include_demo_farmer: bool = True) 
         with conn.cursor() as cur:
             cur.execute(sql)
 
+            if settings.is_production:
+                cur.execute("DELETE FROM market_prices WHERE is_demo = true;")
+                cur.execute("DELETE FROM msp_rates WHERE is_demo = true;")
+                cur.execute("DELETE FROM schemes WHERE is_demo = true;")
+                cur.execute("DELETE FROM weather_snapshots WHERE is_demo = true;")
+
             if include_demo_farmer and not settings.is_production:
                 demo_phone = os.getenv("DEMO_FARMER_PHONE", "9999900001")
                 demo_pin = os.getenv("DEMO_FARMER_PIN", "123456")

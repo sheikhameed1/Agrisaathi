@@ -89,6 +89,7 @@ class PendingActionSummary(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+    error: str | None = None
     language: str
     safety_flag: str | None = None
     card: DecisionCardResponse | None = None

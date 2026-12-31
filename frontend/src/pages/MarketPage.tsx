@@ -18,6 +18,7 @@ export const MarketPage: React.FC = () => {
       api.getPrices({
         district: selectedPlot?.district || "Kanpur Dehat",
         commodity: commodityFilter || undefined,
+        refresh: true,
       }),
   });
 

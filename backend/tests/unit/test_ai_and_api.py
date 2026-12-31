@@ -10,7 +10,7 @@ from httpx import ASGITransport, AsyncClient
 from app.ai.base import LLMResult, LLMStreamEvent, ToolCallRequest
 from app.ai.orchestrator import ChatOrchestrator
 from app.ai.rag import chunk_text_by_words
-from app.ai.tools import TOOL_DECLARATIONS
+from app.ai.tools import TOOL_DECLARATIONS, ToolDispatcher
 from app.core.config import Settings, get_settings
 from app.main import create_app
 
@@ -115,13 +115,16 @@ async def test_orchestrator_emergency_blocks_llm() -> None:
     mock_llm.generate_with_tools.assert_not_awaited()
 
 
-async def test_orchestrator_fallback_when_gemini_fails() -> None:
+async def test_orchestrator_reports_quota_error_without_generating_a_decision_card() -> None:
+    class _QuotaError(Exception):
+        code = 429
+
     class _FailedStream:
         def __aiter__(self):
             return self
 
         async def __anext__(self) -> LLMStreamEvent:
-            raise RuntimeError("API timeout")
+            raise _QuotaError("quota exceeded")
 
     def _stream_failure(**kwargs):
         assert kwargs["tool_declarations"]
@@ -131,13 +134,13 @@ async def test_orchestrator_fallback_when_gemini_fails() -> None:
         make_user_content=lambda text: text,
         stream_generate_with_tools=_stream_failure,
     )
-    fake_card = {"id": str(uuid4()), "action": "sell_now", "sources": [{"name": "DB", "date": "2026-12-30"}]}
+    decision_svc = SimpleNamespace(generate_card=AsyncMock())
     orch = ChatOrchestrator(
         llm=mock_llm,
         settings=Settings(),
         plot_repo=SimpleNamespace(get_selected_plot=AsyncMock(return_value=None)),
         chat_repo=SimpleNamespace(insert_message=AsyncMock()),
-        decision_svc=SimpleNamespace(generate_card=AsyncMock(return_value=fake_card)),
+        decision_svc=decision_svc,
     )
     out = await orch.handle_message(
         farmer={"id": uuid4(), "name": "Test", "language": "en"},
@@ -146,8 +149,10 @@ async def test_orchestrator_fallback_when_gemini_fails() -> None:
         plot_id=None,
         dispatcher=SimpleNamespace(),
     )
-    assert out["used_fallback"] is True
-    assert out["card"] == fake_card
+    assert out["reply"] == ""
+    assert out["error"] and "quota" in out["error"].lower()
+    assert out["card"] is None
+    decision_svc.generate_card.assert_not_awaited()
 
 
 async def test_orchestrator_stream_emits_status_tokens_meta_done() -> None:
@@ -169,9 +174,10 @@ async def test_orchestrator_stream_emits_status_tokens_meta_done() -> None:
                 )
             )
             return
-        for text in ("आलू ", "₹890/क्विंटल ", "है।"):
-            yield LLMStreamEvent(text=text)
-        yield LLMStreamEvent(result=LLMResult(text="आलू ₹890/क्विंटल है।"))
+        answer = "आलू ₹890 प्रति क्विंटल है।"
+        yield LLMStreamEvent(text="आलू ₹890 प्रति ")
+        yield LLMStreamEvent(text="क्विंटल है।")
+        yield LLMStreamEvent(result=LLMResult(text=answer))
 
     mock_llm = SimpleNamespace(
         make_user_content=lambda text: {"role": "user", "text": text},
@@ -208,11 +214,63 @@ async def test_orchestrator_stream_emits_status_tokens_meta_done() -> None:
     ]
     types = [e["type"] for e in events]
     assert "status" in types
-    assert types.count("token") == 3
+    assert types.count("token") == 5
     assert "meta" in types
     assert types[-1] == "done"
     combined = "".join(e["text"] for e in events if e["type"] == "token")
-    assert combined == "आलू ₹890/क्विंटल है।"
+    assert combined == "आलू ₹890 प्रति क्विंटल है।"
+
+
+async def test_orchestrator_builds_followup_history_in_turn_order() -> None:
+    farmer_id = uuid4()
+    history = [
+        {"role": "user", "content": "पिछला unanswered सवाल"},
+        {"role": "user", "content": "मेरी फसल कौन सी है?"},
+        {"role": "assistant", "content": "आपकी फसल आलू है।"},
+        {"role": "user", "content": "अब मुझे क्या करना चाहिए?"},
+    ]
+    chat_repo = SimpleNamespace(list_recent=AsyncMock(return_value=history))
+    llm = SimpleNamespace(
+        make_user_content=lambda text: ("user", text),
+        make_model_content=lambda text: ("assistant", text),
+    )
+    orch = ChatOrchestrator(
+        llm=llm,
+        settings=Settings(),
+        plot_repo=SimpleNamespace(get_selected_plot=AsyncMock(return_value=None)),
+        chat_repo=chat_repo,
+        decision_svc=SimpleNamespace(),
+    )
+
+    _, _, contents = await orch._build_context(
+        farmer={"id": farmer_id, "name": "Test Farmer"},
+        language="hi",
+        message="अब मुझे क्या करना चाहिए?",
+        plot_id=None,
+    )
+
+    assert contents == [
+        ("user", "मेरी फसल कौन सी है?"),
+        ("assistant", "आपकी फसल आलू है।"),
+        ("user", "अब मुझे क्या करना चाहिए?"),
+    ]
+    chat_repo.list_recent.assert_awaited_once_with(farmer_id, limit=13)
+
+
+async def test_market_chat_tool_requests_live_refresh() -> None:
+    dispatcher = object.__new__(ToolDispatcher)
+    dispatcher.settings = Settings(default_district="Kanpur Dehat")
+    dispatcher.market_weather_svc = SimpleNamespace(get_prices=AsyncMock(return_value=[]))
+    dispatcher.sources = []
+
+    result = await dispatcher._dispatch("get_market_prices", {"commodity": "potato"})
+
+    assert result == {"prices": []}
+    dispatcher.market_weather_svc.get_prices.assert_awaited_once_with(
+        district="Kanpur Dehat",
+        commodity="potato",
+        refresh=True,
+    )
 
 
 async def test_api_routes_registered_and_unauth_blocked(monkeypatch: pytest.MonkeyPatch) -> None:

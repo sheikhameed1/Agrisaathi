@@ -87,7 +87,7 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "get_advice_card",
-        "description": "Generate a fresh explainable Decision Card for the selected (or specified) plot.",
+        "description": "Generate a fresh explainable Decision Card only when the farmer asks for a card or sell/store advice.",
         "parameters": {
             "type": "OBJECT",
             "properties": {"plot_id": {"type": "STRING"}},
@@ -238,9 +238,9 @@ class ToolDispatcher:
             return result
         except Exception as exc:
             status = "error"
-            error_text = str(exc)
-            logger.warning("Tool %s failed: %s", name, exc)
-            return {"error": f"Could not complete {name}: {exc}"}
+            error_text = type(exc).__name__
+            logger.warning("Tool %s failed (%s)", name, error_text)
+            return {"error": f"Could not complete {name}."}
         finally:
             latency_ms = int((time.perf_counter() - start) * 1000)
             try:
@@ -268,7 +268,11 @@ class ToolDispatcher:
         if name in {"get_market_prices", "compare_markets"}:
             commodity = args.get("commodity")
             district = args.get("district") or self.settings.default_district
-            prices = await self.market_weather_svc.get_prices(district=district, commodity=commodity)
+            prices = await self.market_weather_svc.get_prices(
+                district=district,
+                commodity=commodity,
+                refresh=True,
+            )
             for p in prices[:3]:
                 self.sources.append(
                     {"name": f"{p['market_name']} ({p['source']})", "date": str(p["price_date"])}

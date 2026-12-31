@@ -12,7 +12,7 @@ Agrisaathi is a production-oriented **Chrome web application** (mobile-first + d
 - **Backend:** Python 3.12 + FastAPI + Pydantic v2 + structured JSON logging + uniform error envelope.
 - **Database:** PostgreSQL 16 + `pgvector` (768-dim cosine HNSW) via **`psycopg` v3** with parameterized **raw `.sql` query files** and numbered, advisory-locked SQL migrations.
 - **Auth & Security:** Phone + 6-digit PIN hashed with **Argon2id**, attempt lockout, 30-day **HttpOnly `SameSite=Strict` session cookie** + **CSRF token** (`X-CSRF-Token`), per-IP/user rate limits, and strict `farmer_id` row ownership.
-- **AI Layer:** Modular `LLMProvider` / `EmbeddingProvider` protocols with Gemini (`google-genai`) as default (`gemini-3.8-flash` & `gemini-embedding-2`). Manual tool loop (≤ 5 rounds preserving thought signatures), two-step `pending_actions` confirmation (5-min expiry, single-use), deterministic Python calculator/rules, and server-side safety guardrails (`108`, `Tele-MANAS 14416`, `KCC 1800-180-1551`).
+- **AI Layer:** Modular `LLMProvider` / `EmbeddingProvider` protocols with Gemini (`google-genai`) as default (`gemini-3.8-flash` & `gemini-embedding-2`). Chat uses Gemini tool calls for farmer-specific facts; AGMARKNET prices, Open-Meteo forecasts, and deterministic calculations/rules remain sourced from their respective services rather than being invented by the model. Tool loop (≤ 5 rounds preserving thought signatures), two-step `pending_actions` confirmation (5-min expiry, single-use), and server-side safety guardrails (`108`, `Tele-MANAS 14416`, `KCC 1800-180-1551`).
 - **Infra:** Docker Compose (dev + prod), multi-stage non-root backend image, and **Caddy** automatic HTTPS reverse proxy.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/API.md](docs/API.md) for deep details.
@@ -106,13 +106,14 @@ npm test
    ```bash
    python -c "import secrets; print(secrets.token_urlsafe(48))"
    ```
-2. Configure `backend/.env` with `APP_ENV=production`, `COOKIE_SECURE=true`, strong `SESSION_SECRET`, exact `CORS_ORIGINS=https://your-domain.com`, and live keys.
+2. Use a URL-safe `POSTGRES_PASSWORD` (for example, generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"` because Compose places it in the database URL). Configure `backend/.env` with a strong `SESSION_SECRET`, exact `CORS_ORIGINS=https://your-domain.com`, and the required API keys. Production Compose forces `APP_ENV=production` and secure cookies.
 3. Deploy:
    ```bash
    DOMAIN=your-domain.com POSTGRES_USER=agrisaathi POSTGRES_PASSWORD=STRONG_PASSWORD docker compose -f docker-compose.prod.yml up -d --build
    docker compose -f docker-compose.prod.yml exec backend python -m app.db.migrate
+   docker compose -f docker-compose.prod.yml exec backend python -m app.db.seed
    ```
-Caddy automatically provisions Let's Encrypt HTTPS certificates and adds strict security headers.
+Caddy automatically provisions Let's Encrypt HTTPS certificates and adds strict security headers. The backend health check uses `/api/v1/ready` (database + pgvector), and the default single worker keeps the process-local rate limiter consistent. Use a shared limiter before scaling to multiple workers or replicas. The production seed creates required crop reference data but removes demo prices, MSP rates, schemes, and weather snapshots. Load verified official MSP/scheme/advisory data before enabling those recommendations; never treat demo estimates as live data.
 
 ---
 

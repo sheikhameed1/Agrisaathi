@@ -49,7 +49,7 @@ Interactive OpenAPI/Swagger docs are served automatically in non-production envi
 ### Market, Calculator & Weather
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/api/v1/prices` | Session | Saved mandi min/modal/max prices (`district`, `commodity`, `refresh`). Includes `is_stale` (> 3 days) and `is_demo`. |
+| `GET` | `/api/v1/prices` | Session | Saved mandi min/modal/max prices (`district`, `commodity`, `refresh`). `refresh=true` fetches live AGMARKNET data when `DATA_GOV_API_KEY` is configured and falls back to stored data if the fetch fails. Includes `is_stale` (> 3 days) and `is_demo`. |
 | `GET` | `/api/v1/msp/{crop}` | Session | Stored MSP rate and procurement window status. |
 | `POST` | `/api/v1/calculator/sell-store` | Session | Deterministic Sell / Store / Wait / MSP calculator with editable scenarios & cash-need split. |
 | `GET` | `/api/v1/weather` | Session | Open-Meteo (non-government) forecast + irrigation/spray suitability rules (`weather_unavailable` if > 6 h stale). |

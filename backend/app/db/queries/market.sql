@@ -14,6 +14,11 @@ DO UPDATE SET
     fetched_at = now()
 RETURNING id;
 
+-- name: get_agmarknet_commodity
+SELECT agmarknet_commodity
+FROM crop_configs
+WHERE crop = %(crop)s;
+
 -- name: list_latest_prices
 SELECT DISTINCT ON (market_name, commodity, variety)
     id, state, district, market_name, commodity, variety,

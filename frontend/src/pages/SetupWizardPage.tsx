@@ -85,11 +85,15 @@ export const SetupWizardPage: React.FC = () => {
         phone,
         pin,
         language,
-        crop,
-        area_value: bighaKind === "unknown" ? 1 : Number(areaValue) || 1,
-        area_unit: "bigha",
-        bigha_to_ha: bighaFactor,
-        district: district.trim() || "Kanpur Dehat",
+        ...(bighaKind === "unknown"
+          ? {}
+          : {
+              crop,
+              area_value: Number(areaValue),
+              area_unit: "bigha",
+              bigha_to_ha: bighaFactor,
+              district: district.trim() || "Kanpur Dehat",
+            }),
       });
       setSessionFarmer(res.farmer);
       navigate("/");
@@ -239,6 +243,7 @@ export const SetupWizardPage: React.FC = () => {
                 onChange={setPin}
                 disabled={busy}
                 backspaceLabel={language === "hi" ? "हटाएं" : "Erase"}
+                clearLabel={language === "hi" ? "मिटाएँ" : "Clear"}
               />
             </div>
           )}

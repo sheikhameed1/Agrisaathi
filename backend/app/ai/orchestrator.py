@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
@@ -59,7 +60,7 @@ def _smart_suggestions(*, language: str, crop: str | None, used_tools: set[str])
 
 
 async def _yield_word_chunks(text: str, delay_s: float = 0.015) -> AsyncIterator[str]:
-    """Emit smooth word-by-word chunks when streaming pre-computed or fallback text."""
+    """Emit a precomputed short reply one word at a time."""
     if not text:
         return
     words = text.split(" ")
@@ -68,6 +69,49 @@ async def _yield_word_chunks(text: str, delay_s: float = 0.015) -> AsyncIterator
         yield chunk
         if delay_s > 0:
             await asyncio.sleep(delay_s)
+
+
+def _take_complete_words(buffer: str, *, flush: bool = False) -> tuple[list[str], str]:
+    matches = list(re.finditer(r"\S+\s*", buffer))
+    if not matches:
+        return ([buffer] if flush and buffer else []), ""
+
+    complete_count = len(matches) if flush or buffer[-1].isspace() else len(matches) - 1
+    chunks: list[str] = []
+    consumed = 0
+    for match in matches[:complete_count]:
+        chunks.append(buffer[consumed : match.end()])
+        consumed = match.end()
+    return chunks, buffer[consumed:]
+
+
+def _provider_error_message(exc: Exception | None, language: str) -> str:
+    code = getattr(exc, "code", None) if exc is not None else None
+    if not isinstance(code, int):
+        code = getattr(exc, "status_code", None) if exc is not None else None
+    if not isinstance(code, int):
+        code = None
+
+    if language == "hi":
+        if exc is None:
+            return "Gemini चालू नहीं है। backend/.env में GEMINI_API_KEY सेट करके backend को रीस्टार्ट करें।"
+        if code == 429:
+            return "Gemini API quota/rate limit पूरी हो गई है। Google AI Studio में quota/billing देखें या सीमा रीसेट होने के बाद फिर कोशिश करें।"
+        if code in (401, 403):
+            return "Gemini ने API access अस्वीकार किया। Google AI Studio में key, project और billing की जांच करें।"
+        if code in (400, 404):
+            return "Gemini model या request उपलब्ध नहीं है। backend/.env में GEMINI_MODEL और Google AI Studio की model access जांचें।"
+        return "Gemini से जवाब नहीं मिल सका। backend logs में provider status देखें और फिर कोशिश करें।"
+
+    if exc is None:
+        return "Gemini is not enabled. Set GEMINI_API_KEY in backend/.env and restart the backend."
+    if code == 429:
+        return "Gemini's API quota/rate limit is reached. Check quota/billing in Google AI Studio or retry after it resets."
+    if code in (401, 403):
+        return "Gemini rejected API access. Check the key, project, and billing in Google AI Studio."
+    if code in (400, 404):
+        return "The Gemini model or request is unavailable. Check GEMINI_MODEL and model access in Google AI Studio."
+    return "Gemini could not complete the reply. Check the provider status in backend logs and try again."
 
 
 class ChatOrchestrator:
@@ -112,23 +156,25 @@ class ChatOrchestrator:
                 "if no exact official dose passage exists, refer to KVK or KCC 1800-180-1551."
             )
 
-        # Include up to 6 recent turns for natural ChatGPT-like follow-ups
+        # Include up to 6 prior turns plus the current message.
         history_contents: list[Any] = []
         if self.llm is not None and hasattr(self.chat_repo, "list_recent") and hasattr(self.llm, "make_model_content"):
-            try:
-                recent = await self.chat_repo.list_recent(farmer_id, limit=7)
-                prior = recent[:-1] if recent else []
-                for msg in prior[-6:]:
-                    role = msg.get("role")
-                    text = (msg.get("content") or "").strip()
-                    if not text:
-                        continue
-                    if role == "user":
-                        history_contents.append(self.llm.make_user_content(text))
-                    elif role == "assistant":
-                        history_contents.append(self.llm.make_model_content(text))
-            except Exception:
-                history_contents = []
+            recent = await self.chat_repo.list_recent(farmer_id, limit=13)
+            prior = recent[:-1] if recent else []
+            turns: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            pending_user: dict[str, Any] | None = None
+            for msg in prior:
+                if msg.get("role") == "user":
+                    pending_user = msg
+                elif msg.get("role") == "assistant" and pending_user is not None:
+                    turns.append((pending_user, msg))
+                    pending_user = None
+            for user_msg, assistant_msg in turns[-6:]:
+                user_text = (user_msg.get("content") or "").strip()
+                assistant_text = (assistant_msg.get("content") or "").strip()
+                if user_text and assistant_text:
+                    history_contents.append(self.llm.make_user_content(user_text))
+                    history_contents.append(self.llm.make_model_content(assistant_text))
 
         if self.llm is not None:
             history_contents.append(self.llm.make_user_content(message))
@@ -149,6 +195,7 @@ class ChatOrchestrator:
         meta: dict[str, Any] = {}
         card: dict[str, Any] | None = None
         pending_actions: list[dict[str, Any]] = []
+        error_message: str | None = None
 
         async for event in self.stream_message(
             farmer=farmer,
@@ -167,9 +214,12 @@ class ChatOrchestrator:
                 pending_actions = event["actions"]
             elif etype == "meta":
                 meta = event
+            elif etype == "error":
+                error_message = event["message"]
 
         return {
             "reply": final_text,
+            "error": error_message,
             "language": language,
             "safety_flag": meta.get("safety_flag"),
             "card": card,
@@ -220,21 +270,9 @@ class ChatOrchestrator:
             yield {"type": "done"}
             return
 
-        # 2. If LLM is unavailable, stream deterministic rule-based fallback
+        # 2. Do not disguise provider outages as a fresh decision card.
         if self.llm is None:
-            fb = await self._build_fallback(farmer_id, plot_id, language, "AI service not configured.")
-            async for chunk in _yield_word_chunks(fb["reply"], delay_s=word_delay_s):
-                yield {"type": "token", "text": chunk}
-            if fb["card"]:
-                yield {"type": "card", "card": fb["card"]}
-            yield {
-                "type": "meta",
-                "safety_flag": None,
-                "quick_replies": fb["quick_replies"],
-                "navigate_to": None,
-                "sources": fb["sources"],
-                "used_fallback": True,
-            }
+            yield {"type": "error", "message": _provider_error_message(None, language)}
             yield {"type": "done"}
             return
 
@@ -244,6 +282,7 @@ class ChatOrchestrator:
         used_tools: set[str] = set()
         final_text = ""
         streamed_parts: list[str] = []
+        stream_buffer = ""
 
         try:
             # 3. Stream each model turn so final replies are generated directly into the chat.
@@ -256,7 +295,12 @@ class ChatOrchestrator:
                 ):
                     if stream_event.text:
                         streamed_parts.append(stream_event.text)
-                        yield {"type": "token", "text": stream_event.text}
+                        stream_buffer += stream_event.text
+                        chunks, stream_buffer = _take_complete_words(stream_buffer)
+                        for chunk in chunks:
+                            yield {"type": "token", "text": chunk}
+                            if word_delay_s > 0:
+                                await asyncio.sleep(word_delay_s)
                     if stream_event.result is not None:
                         llm_res = stream_event.result
 
@@ -284,15 +328,24 @@ class ChatOrchestrator:
                 final_text = "".join(streamed_parts).strip()
             if not final_text:
                 final_text = (
-                    "मैंने जानकारी जांच ली है। कृपया नीचे दिया गया कार्ड देखें।"
+                    "माफ़ कीजिए, मुझे इस बार जवाब नहीं मिला। कृपया सवाल दोबारा पूछें।"
                     if language == "hi"
-                    else "I checked your farm data. Please review the card below."
+                    else "Sorry, I couldn't generate a reply this time. Please ask again."
                 )
                 async for chunk in _yield_word_chunks(final_text, delay_s=word_delay_s):
                     yield {"type": "token", "text": chunk}
 
         except Exception as exc:
-            logger.warning("Gemini streaming failed: %s", exc)
+            status_code = getattr(exc, "code", None)
+            if not isinstance(status_code, int):
+                status_code = getattr(exc, "status_code", None)
+            if not isinstance(status_code, int):
+                status_code = None
+            logger.warning(
+                "Gemini streaming failed (%s, status=%s)",
+                type(exc).__name__,
+                status_code,
+            )
             if streamed_parts:
                 final_text = "".join(streamed_parts).strip()
                 if final_text:
@@ -305,29 +358,19 @@ class ChatOrchestrator:
                     )
                 yield {
                     "type": "error",
-                    "message": (
-                        "जवाब बीच में रुक गया। कृपया फिर कोशिश करें।"
-                        if language == "hi"
-                        else "The reply was interrupted. Please try again."
-                    ),
+                    "message": _provider_error_message(exc, language),
                 }
                 yield {"type": "done"}
                 return
-            fb = await self._build_fallback(farmer_id, plot_id, language, str(exc))
-            async for chunk in _yield_word_chunks(fb["reply"], delay_s=word_delay_s):
-                yield {"type": "token", "text": chunk}
-            if fb["card"]:
-                yield {"type": "card", "card": fb["card"]}
-            yield {
-                "type": "meta",
-                "safety_flag": None,
-                "quick_replies": fb["quick_replies"],
-                "navigate_to": None,
-                "sources": fb["sources"],
-                "used_fallback": True,
-            }
+            yield {"type": "error", "message": _provider_error_message(exc, language)}
             yield {"type": "done"}
             return
+
+        chunks, _ = _take_complete_words(stream_buffer, flush=True)
+        for chunk in chunks:
+            yield {"type": "token", "text": chunk}
+            if word_delay_s > 0:
+                await asyncio.sleep(word_delay_s)
 
         await self.chat_repo.insert_message(
             farmer_id=farmer_id,
@@ -355,34 +398,3 @@ class ChatOrchestrator:
             "used_fallback": False,
         }
         yield {"type": "done"}
-
-    async def _build_fallback(
-        self, farmer_id: UUID, plot_id: UUID | None, language: str, reason: str
-    ) -> dict[str, Any]:
-        logger.info("Serving deterministic fallback card (%s)", reason)
-        card = None
-        try:
-            card = await self.decision_svc.generate_card(farmer_id, plot_id)
-        except Exception:
-            card = None
-
-        reply = (
-            "AI चैट से अभी जवाब नहीं मिल रहा है। मैंने नियम-आधारित सलाह तैयार की है; कृपया कुछ देर बाद फिर कोशिश करें।"
-            if language == "hi"
-            else "The AI reply is temporarily unavailable. I prepared rule-based advice; please try again shortly."
-        )
-        await self.chat_repo.insert_message(
-            farmer_id=farmer_id,
-            plot_id=plot_id,
-            role="assistant",
-            content=reply,
-            metadata={"fallback": True},
-        )
-        return {
-            "reply": reply,
-            "card": card,
-            "quick_replies": (
-                ["मंडी भाव", "मौसम", "मेरा खेत"] if language == "hi" else ["Markets", "Weather", "My Farm"]
-            ),
-            "sources": card.get("sources", []) if card else [],
-        }

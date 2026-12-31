@@ -183,6 +183,7 @@ export const api = {
 
   chat(message: string, language: Language, plotId?: string): Promise<{
     reply: string;
+    error?: string | null;
     language: string;
     safety_flag?: string | null;
     card?: DecisionCard | null;
@@ -206,7 +207,11 @@ export const api = {
     params: { message: string; language: Language; plotId?: string; signal?: AbortSignal },
     onEvent: (event: StreamChatEvent) => void
   ): Promise<void> {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      "Cache-Control": "no-cache",
+    };
     const csrf = getCsrfToken();
     if (csrf) headers["X-CSRF-Token"] = csrf;
 

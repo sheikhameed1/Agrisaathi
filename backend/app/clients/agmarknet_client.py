@@ -25,7 +25,7 @@ class AgmarknetClient:
     BASE_URL = "https://api.data.gov.in/resource"
 
     def __init__(self, api_key: str, resource_id: str, timeout_seconds: float = 15.0) -> None:
-        self.api_key = api_key
+        self.api_key = api_key.strip()
         self.resource_id = resource_id
         self.timeout_seconds = timeout_seconds
 

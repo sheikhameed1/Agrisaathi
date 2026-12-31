@@ -7,6 +7,7 @@ interface Props {
   maxLength?: number;
   disabled?: boolean;
   backspaceLabel?: string;
+  clearLabel?: string;
 }
 
 /**
@@ -19,6 +20,7 @@ export const LargePinKeypad: React.FC<Props> = ({
   maxLength = 6,
   disabled = false,
   backspaceLabel = "हटाएं",
+  clearLabel = "Clear PIN",
 }) => {
   const press = (digit: string) => {
     if (disabled || value.length >= maxLength) return;
@@ -28,6 +30,11 @@ export const LargePinKeypad: React.FC<Props> = ({
   const backspace = () => {
     if (disabled || value.length === 0) return;
     onChange(value.slice(0, -1));
+  };
+
+  const clear = () => {
+    if (disabled || value.length === 0) return;
+    onChange("");
   };
 
   return (
@@ -63,8 +70,15 @@ export const LargePinKeypad: React.FC<Props> = ({
           </button>
         ))}
 
-        {/* Blank spacer matching reference simplicity */}
-        <div aria-hidden="true" />
+        <button
+          type="button"
+          disabled={disabled || value.length === 0}
+          onClick={clear}
+          aria-label={clearLabel}
+          className="touch-target h-14 rounded-2xl border border-soil-200 bg-white text-sm font-semibold text-soil-800 shadow-sm transition hover:bg-cream-100 active:scale-95 disabled:opacity-50"
+        >
+          {clearLabel}
+        </button>
 
         <button
           type="button"

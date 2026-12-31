@@ -103,6 +103,7 @@ export const LoginPage: React.FC = () => {
             onChange={setPin}
             disabled={busy}
             backspaceLabel={language === "hi" ? "हटाएं" : "Erase"}
+            clearLabel={language === "hi" ? "मिटाएँ" : "Clear"}
           />
 
           <p className="flex items-center justify-center gap-1.5 text-xs font-medium text-soil-700">

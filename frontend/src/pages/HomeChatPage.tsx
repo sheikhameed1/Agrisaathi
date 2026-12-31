@@ -45,12 +45,6 @@ export const HomeChatPage: React.FC = () => {
 
   useEffect(() => () => abortControllerRef.current?.abort(), []);
 
-  const todayQuery = useQuery({
-    queryKey: ["todayCard", selectedPlot?.id],
-    queryFn: () => api.getTodayRecommendation(selectedPlot?.id),
-    enabled: !!selectedPlot,
-  });
-
   const alertsQuery = useQuery({
     queryKey: ["followUps"],
     queryFn: () => api.getFollowUps(),
@@ -91,7 +85,6 @@ export const HomeChatPage: React.FC = () => {
     let assistantText = "";
     let streamError: string | null = null;
     let navigateTo: string | null = null;
-    let receivedCard = false;
 
     try {
       await api.streamChat(
@@ -110,7 +103,6 @@ export const HomeChatPage: React.FC = () => {
               )
             );
           } else if (event.type === "card") {
-            receivedCard = true;
             setMessages((prev) =>
               prev.map((message) =>
                 message.id === assistantId ? { ...message, card: event.card } : message
@@ -141,9 +133,6 @@ export const HomeChatPage: React.FC = () => {
       );
 
       if (streamError) throw new Error(streamError);
-      if (receivedCard) {
-        void queryClient.invalidateQueries({ queryKey: ["todayCard"] });
-      }
       if (assistantText) speak(assistantText);
       if (navigateTo) navigate(`/${navigateTo}`);
     } catch (err) {
@@ -167,7 +156,6 @@ export const HomeChatPage: React.FC = () => {
   const handleConfirmAction = async (id: string) => {
     await api.confirmAction(id);
     setPendingActions((prev) => prev.filter((action) => action.id !== id));
-    void queryClient.invalidateQueries({ queryKey: ["todayCard"] });
     void queryClient.invalidateQueries({ queryKey: ["followUps"] });
   };
 
@@ -189,7 +177,6 @@ export const HomeChatPage: React.FC = () => {
     }
   ) => {
     const res = await api.respondToCard(recId, payload);
-    void queryClient.invalidateQueries({ queryKey: ["todayCard"] });
     void queryClient.invalidateQueries({ queryKey: ["followUps"] });
     if (res.revised_card) {
       setMessages((prev) => [
@@ -327,40 +314,6 @@ export const HomeChatPage: React.FC = () => {
             </div>
           </div>
         ))}
-
-        {todayQuery.data && (
-          <details className="group mb-4 overflow-hidden rounded-2xl border border-soil-800/10 bg-white shadow-soft">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
-              <span className="flex items-center gap-2 text-sm font-semibold text-soil-900">
-                <Sparkles className="h-4 w-4 text-harvest-600" />
-                {language === "hi" ? "आज की खेत सलाह" : "Today's field advice"}
-              </span>
-              <span className="text-xs font-medium text-leaf-700 group-open:hidden">
-                {language === "hi" ? "देखें" : "View"}
-              </span>
-              <span className="hidden text-xs font-medium text-leaf-700 group-open:inline">
-                {language === "hi" ? "छिपाएं" : "Hide"}
-              </span>
-            </summary>
-            <div className="border-t border-soil-800/10 p-3">
-              <DecisionCardView
-                card={todayQuery.data}
-                language={language}
-                onSpeak={speak}
-                onRespond={(payload) => handleCardRespond(todayQuery.data!.id, payload)}
-                compact
-              />
-            </div>
-          </details>
-        )}
-
-        {todayQuery.isError && (
-          <ErrorBanner
-            message={language === "hi" ? "आज की सलाह लोड नहीं हुई।" : "Today's advice could not be loaded."}
-            onRetry={() => void todayQuery.refetch()}
-            retryLabel={t(language, "retry")}
-          />
-        )}
 
         <section
           aria-live="polite"
