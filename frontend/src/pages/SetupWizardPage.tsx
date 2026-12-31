@@ -27,9 +27,9 @@ export const SetupWizardPage: React.FC = () => {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [pin, setPin] = useState("");
-  const [crop, setCrop] = useState<CropType>("potato");
-  const [bighaKind, setBighaKind] = useState<"pucca" | "kachcha" | "unknown">("pucca");
-  const [areaValue, setAreaValue] = useState("2");
+  const [crop, setCrop] = useState<CropType | "">("");
+  const [bighaKind, setBighaKind] = useState<"pucca" | "kachcha" | "unknown">("unknown");
+  const [areaValue, setAreaValue] = useState("");
   const [district, setDistrict] = useState("Kanpur Dehat");
   const [helperMode, setHelperMode] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
@@ -58,7 +58,12 @@ export const SetupWizardPage: React.FC = () => {
 
   const handleVoiceResult = (text: string) => {
     setSpokenPreview(text);
-    const digits = text.replace(/\D/g, "");
+    const devanagariDigits: Record<string, string> = {
+      "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+      "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+    };
+    const normalizedDigits = text.replace(/[०-९]/g, (digit) => devanagariDigits[digit] || digit);
+    const digits = normalizedDigits.replace(/\D/g, "");
     if (step === 0) {
       setName(text);
     } else if (step === 1 && digits.length >= 10) {
@@ -69,8 +74,16 @@ export const SetupWizardPage: React.FC = () => {
       else if (lower.includes("गेह") || lower.includes("wheat")) setCrop("wheat");
       else if (lower.includes("धान") || lower.includes("rice") || lower.includes("paddy")) setCrop("paddy");
     } else if (step === 4) {
-      const numMatch = text.match(/(\d+(?:\.\d+)?)/);
+      const hindiNumbers: Record<string, string> = {
+        "दो": "2", "तीन": "3", "चार": "4", "पांच": "5", "छह": "6", "सात": "7",
+        "आठ": "8", "नौ": "9", "दस": "10", "एक": "1",
+      };
+      const numMatch = normalizedDigits.match(/(\d+(?:\.\d+)?)/);
       if (numMatch) setAreaValue(numMatch[1]);
+      else {
+        const wordMatch = Object.entries(hindiNumbers).find(([word]) => text.includes(word));
+        if (wordMatch) setAreaValue(wordMatch[1]);
+      }
       if (text.includes("कच्चा") || text.toLowerCase().includes("kachcha")) setBighaKind("kachcha");
       else if (text.includes("पक्का") || text.toLowerCase().includes("pucca")) setBighaKind("pucca");
     }
@@ -86,9 +99,12 @@ export const SetupWizardPage: React.FC = () => {
         pin,
         language,
         ...(bighaKind === "unknown"
-          ? {}
+            ? {
+                crop: crop || undefined,
+                district: district.trim() || "Kanpur Dehat",
+              }
           : {
-              crop,
+                crop: crop || undefined,
               area_value: Number(areaValue),
               area_unit: "bigha",
               bigha_to_ha: bighaFactor,
@@ -108,7 +124,7 @@ export const SetupWizardPage: React.FC = () => {
     (step === 0 && name.trim().length >= 1) ||
     (step === 1 && phone.length === 10) ||
     (step === 2 && pin.length === 6) ||
-    step === 3 ||
+    (step === 3 && crop !== "") ||
     (step === 4 && (bighaKind === "unknown" || Number(areaValue) > 0));
 
   const goNext = () => {

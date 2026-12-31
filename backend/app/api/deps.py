@@ -35,6 +35,8 @@ from app.services.market_weather_service import MarketWeatherService
 
 _auth_limiter: SlidingWindowRateLimiter | None = None
 _chat_limiter: SlidingWindowRateLimiter | None = None
+_gemini_provider_cache: GeminiProvider | None = None
+_gemini_provider_key: tuple[str, str, float] | None = None
 
 
 def _get_auth_limiter(settings: Settings) -> SlidingWindowRateLimiter:
@@ -150,7 +152,16 @@ def check_chat_rate_limit(
 def get_gemini_provider(settings: Settings = Depends(get_settings)) -> GeminiProvider | None:
     if not settings.gemini_api_key.strip():
         return None
-    return GeminiProvider(settings)
+    global _gemini_provider_cache, _gemini_provider_key
+    key = (
+        settings.gemini_api_key.strip(),
+        settings.gemini_model,
+        settings.gemini_timeout_seconds,
+    )
+    if _gemini_provider_cache is None or _gemini_provider_key != key:
+        _gemini_provider_cache = GeminiProvider(settings)
+        _gemini_provider_key = key
+    return _gemini_provider_cache
 
 
 def build_auth_service(conn: AsyncConnection, settings: Settings) -> AuthService:

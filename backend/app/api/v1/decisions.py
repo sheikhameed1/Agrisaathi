@@ -1,6 +1,7 @@
 """Decision cards, responses, history, follow-up alerts, outcomes, schemes, reminders, advisories."""
 
 from typing import Any
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
@@ -39,7 +40,16 @@ async def get_today_recommendation(
     if not fresh:
         latest = await DecisionRepository(conn).get_latest(session.farmer_id, target_plot["id"])
         if latest:
-            return latest
+            window_end = latest.get("window_end")
+            unexpired = not window_end or date.fromisoformat(str(window_end)) >= date.today()
+            plot_unchanged = (
+                not target_plot.get("updated_at")
+                or latest["created_at"] >= target_plot["updated_at"]
+            )
+            if unexpired and plot_unchanged:
+                snapshot = latest.get("inputs_snapshot") or {}
+                if snapshot.get("plot_id") == str(target_plot["id"]):
+                    return latest
     card = await svc.generate_card(session.farmer_id, target_plot["id"])
     await conn.commit()
     return card

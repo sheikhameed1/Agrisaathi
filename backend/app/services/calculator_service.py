@@ -148,6 +148,8 @@ def calculate_sell_or_store(
         unit_net_now = compute_sell_now_net_per_q(
             p_now, data.commission_pct, data.loading_weighing_q, data.transport_q
         )
+        if procurement is not None and procurement.net_per_q > unit_net_now:
+            unit_net_now = procurement.net_per_q
         if unit_net_now <= 0:
             forced_qty = q
             forced_net = Decimal("0.00")
