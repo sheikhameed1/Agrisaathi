@@ -20,6 +20,12 @@ class LLMResult:
     raw_content: Any = None
 
 
+@dataclass
+class LLMStreamEvent:
+    text: str | None = None
+    result: LLMResult | None = None
+
+
 class LLMProvider(Protocol):
     async def generate_with_tools(
         self,
@@ -28,6 +34,15 @@ class LLMProvider(Protocol):
         contents: list[Any],
         tool_declarations: list[dict[str, Any]],
     ) -> LLMResult:
+        ...
+
+    def stream_generate_with_tools(
+        self,
+        *,
+        system_prompt: str,
+        contents: list[Any],
+        tool_declarations: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamEvent]:
         ...
 
     def stream_generate(

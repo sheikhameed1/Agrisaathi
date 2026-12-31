@@ -15,7 +15,7 @@ from typing import Any
 from google import genai
 from google.genai import types
 
-from app.ai.base import LLMResult, ToolCallRequest
+from app.ai.base import LLMResult, LLMStreamEvent, ToolCallRequest
 from app.core.config import Settings
 
 logger = logging.getLogger("agrisaathi.ai.gemini")
@@ -31,10 +31,15 @@ def _to_gemini_tool(decl: dict[str, Any]) -> types.FunctionDeclaration:
 
 class GeminiProvider:
     def __init__(self, settings: Settings) -> None:
-        if not settings.gemini_api_key:
+        if not settings.gemini_api_key.strip():
             raise RuntimeError("GEMINI_API_KEY is not configured")
         self.settings = settings
-        self.client = genai.Client(api_key=settings.gemini_api_key)
+        self.client = genai.Client(
+            api_key=settings.gemini_api_key.strip(),
+            http_options=types.HttpOptions(
+                timeout=int(settings.gemini_timeout_seconds * 1000)
+            ),
+        )
 
     def make_user_content(self, text: str) -> types.Content:
         return types.Content(role="user", parts=[types.Part.from_text(text=text)])
@@ -61,6 +66,7 @@ class GeminiProvider:
             system_instruction=system_prompt,
             tools=[types.Tool(function_declarations=fn_decls)] if fn_decls else None,
             temperature=0.2,
+            thinking_config=types.ThinkingConfig(thinking_level="low"),
         )
 
         def _call() -> Any:
@@ -99,20 +105,15 @@ class GeminiProvider:
             raw_content=raw_content,
         )
 
-    async def stream_generate(
+    async def _stream_content(
         self,
         *,
-        system_prompt: str,
         contents: list[Any],
-    ) -> AsyncIterator[str]:
-        """Stream text tokens from Gemini asynchronously using a bounded queue + worker thread."""
+        config: types.GenerateContentConfig,
+    ) -> AsyncIterator[Any]:
+        """Bridge Gemini's synchronous response iterator into the async event loop."""
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[str | Exception | None] = asyncio.Queue()
-
-        config = types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            temperature=0.3,
-        )
+        queue: asyncio.Queue[Any | Exception | None] = asyncio.Queue()
 
         def _worker() -> None:
             try:
@@ -122,9 +123,7 @@ class GeminiProvider:
                     config=config,
                 )
                 for chunk in stream:
-                    text = getattr(chunk, "text", None)
-                    if text:
-                        loop.call_soon_threadsafe(queue.put_nowait, text)
+                    loop.call_soon_threadsafe(queue.put_nowait, chunk)
             except Exception as exc:
                 loop.call_soon_threadsafe(queue.put_nowait, exc)
             finally:
@@ -141,6 +140,88 @@ class GeminiProvider:
                 yield item
         finally:
             await thread_task
+
+    async def stream_generate_with_tools(
+        self,
+        *,
+        system_prompt: str,
+        contents: list[Any],
+        tool_declarations: list[dict[str, Any]],
+    ) -> AsyncIterator[LLMStreamEvent]:
+        """Stream Gemini text while retaining complete tool-call turns for the orchestrator."""
+        fn_decls = [_to_gemini_tool(decl) for decl in tool_declarations]
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            tools=[types.Tool(function_declarations=fn_decls)] if fn_decls else None,
+            temperature=0.3,
+            thinking_config=types.ThinkingConfig(thinking_level="low"),
+        )
+        text_parts: list[str] = []
+        tool_calls: dict[str, ToolCallRequest] = {}
+        model_parts: list[types.Part] = []
+
+        async for chunk in self._stream_content(contents=contents, config=config):
+            candidates = getattr(chunk, "candidates", None)
+            if not candidates:
+                continue
+            content = getattr(candidates[0], "content", None)
+            for part in getattr(content, "parts", None) or []:
+                model_parts.append(part)
+                function_call = getattr(part, "function_call", None)
+                if function_call:
+                    name = getattr(function_call, "name", None)
+                    if not name:
+                        raise RuntimeError("Gemini streamed a tool call without a name.")
+                    call_id = getattr(function_call, "id", None)
+                    key = call_id or name
+                    args = dict(function_call.args) if function_call.args else {}
+                    if key in tool_calls:
+                        tool_calls[key].args.update(args)
+                    else:
+                        tool_calls[key] = ToolCallRequest(
+                            name=name,
+                            args=args,
+                            call_id=call_id,
+                        )
+                    continue
+
+                text = getattr(part, "text", None)
+                if text:
+                    text_parts.append(text)
+                    yield LLMStreamEvent(text=text)
+
+        calls = list(tool_calls.values())
+        yield LLMStreamEvent(
+            result=LLMResult(
+                text="".join(text_parts).strip(),
+                tool_calls=calls,
+                raw_content=(
+                    types.Content(role="model", parts=model_parts) if calls and model_parts else None
+                ),
+            )
+        )
+
+    async def stream_generate(
+        self,
+        *,
+        system_prompt: str,
+        contents: list[Any],
+    ) -> AsyncIterator[str]:
+        """Stream text tokens from Gemini asynchronously."""
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=0.3,
+            thinking_config=types.ThinkingConfig(thinking_level="low"),
+        )
+        async for chunk in self._stream_content(contents=contents, config=config):
+            candidates = getattr(chunk, "candidates", None)
+            if not candidates:
+                continue
+            content = getattr(candidates[0], "content", None)
+            for part in getattr(content, "parts", None) or []:
+                text = getattr(part, "text", None)
+                if text:
+                    yield text
 
     async def embed_text(self, text: str) -> list[float]:
         """Embed a single text string in its own request (no task_type for gemini-embedding-2)."""

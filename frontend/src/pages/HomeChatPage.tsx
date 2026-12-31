@@ -1,14 +1,29 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Keyboard, Mic, MicOff, Send, Volume2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUp,
+  Check,
+  CloudSun,
+  Droplets,
+  MapPin,
+  Mic,
+  MicOff,
+  Square,
+  Sprout,
+  Sparkles,
+  TrendingUp,
+  Volume2,
+  X,
+} from "lucide-react";
 import { api } from "../api/endpoints";
 import { DecisionCardView } from "../components/decision/DecisionCardView";
-import { EmptyState, ErrorBanner, LoadingState } from "../components/common/States";
+import { ErrorBanner } from "../components/common/States";
 import { AppShell } from "../components/layout/AppShell";
 import { useApp } from "../context/AppContext";
 import { useSpeech } from "../hooks/useSpeech";
-import { t } from "../i18n/strings";
+import { cropLabel, t } from "../i18n/strings";
 import type { ChatMessage, PendingAction } from "../types/api";
 
 export const HomeChatPage: React.FC = () => {
@@ -20,10 +35,15 @@ export const HomeChatPage: React.FC = () => {
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState("");
-  const [showKeyboard, setShowKeyboard] = useState(false);
   const [sending, setSending] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
+  const [quickReplies, setQuickReplies] = useState<string[]>([]);
   const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
   const [chatErr, setChatErr] = useState<string | null>(null);
+  const sendingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
 
   const todayQuery = useQuery({
     queryKey: ["todayCard", selectedPlot?.id],
@@ -37,54 +57,123 @@ export const HomeChatPage: React.FC = () => {
     enabled: !!farmer,
   });
 
+  const chatHistoryQuery = useQuery({
+    queryKey: ["chatHistory", farmer?.id],
+    queryFn: () => api.getChatHistory(),
+    enabled: !!farmer,
+  });
+
+  useEffect(() => {
+    if (!messages.length && !sendingRef.current && chatHistoryQuery.data?.length) {
+      setMessages(chatHistoryQuery.data);
+    }
+  }, [chatHistoryQuery.data, messages.length]);
+
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || sendingRef.current) return;
+
+    sendingRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const assistantId = `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setChatErr(null);
-    setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
+    setStreamStatus(null);
+    setQuickReplies([]);
+    setMessages((prev) => [
+      ...prev,
+      { id: `user-${assistantId}`, role: "user", content: trimmed },
+      { id: assistantId, role: "assistant", content: "" },
+    ]);
     setInputText("");
     setSending(true);
+
+    let assistantText = "";
+    let streamError: string | null = null;
+    let navigateTo: string | null = null;
+    let receivedCard = false;
+
     try {
-      const res = await api.chat(trimmed, language, selectedPlot?.id);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: res.reply,
-          safety_flag: res.safety_flag,
-          card: res.card,
-          quick_replies: res.quick_replies,
-          sources: res.sources,
-          used_fallback: res.used_fallback,
-        },
-      ]);
-      if (res.pending_actions?.length) {
-        setPendingActions((prev) => [...res.pending_actions, ...prev]);
-      }
-      if (res.card) {
+      await api.streamChat(
+        { message: trimmed, language, plotId: selectedPlot?.id, signal: controller.signal },
+        (event) => {
+          if (event.type === "status") {
+            setStreamStatus(event.text);
+          } else if (event.type === "token") {
+            assistantText += event.text;
+            setStreamStatus(null);
+            setMessages((prev) =>
+              prev.map((message) =>
+                message.id === assistantId
+                  ? { ...message, content: message.content + event.text }
+                  : message
+              )
+            );
+          } else if (event.type === "card") {
+            receivedCard = true;
+            setMessages((prev) =>
+              prev.map((message) =>
+                message.id === assistantId ? { ...message, card: event.card } : message
+              )
+            );
+          } else if (event.type === "pending_action") {
+            setPendingActions((prev) => [...event.actions, ...prev]);
+          } else if (event.type === "meta") {
+            navigateTo = event.navigate_to ?? null;
+            setQuickReplies(event.quick_replies ?? []);
+            setMessages((prev) =>
+              prev.map((message) =>
+                message.id === assistantId
+                  ? {
+                      ...message,
+                      safety_flag: event.safety_flag,
+                      quick_replies: event.quick_replies,
+                      sources: event.sources,
+                      used_fallback: event.used_fallback,
+                    }
+                  : message
+              )
+            );
+          } else if (event.type === "error") {
+            streamError = event.message;
+          }
+        }
+      );
+
+      if (streamError) throw new Error(streamError);
+      if (receivedCard) {
         void queryClient.invalidateQueries({ queryKey: ["todayCard"] });
       }
-      if (res.navigate_to) {
-        navigate(`/${res.navigate_to}`);
-      }
-      speak(res.reply);
+      if (assistantText) speak(assistantText);
+      if (navigateTo) navigate(`/${navigateTo}`);
     } catch (err) {
-      setChatErr(err instanceof Error ? err.message : "Could not send message.");
+      if (!controller.signal.aborted) {
+        setChatErr(err instanceof Error ? err.message : "Could not send message.");
+      }
+      setMessages((prev) =>
+        prev.filter((message) => message.id !== assistantId || Boolean(message.content))
+      );
     } finally {
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
+      sendingRef.current = false;
       setSending(false);
+      setStreamStatus(null);
+      void queryClient.invalidateQueries({ queryKey: ["chatHistory", farmer?.id] });
     }
   };
 
+  const stopGeneration = () => abortControllerRef.current?.abort();
+
   const handleConfirmAction = async (id: string) => {
     await api.confirmAction(id);
-    setPendingActions((prev) => prev.filter((a) => a.id !== id));
+    setPendingActions((prev) => prev.filter((action) => action.id !== id));
     void queryClient.invalidateQueries({ queryKey: ["todayCard"] });
     void queryClient.invalidateQueries({ queryKey: ["followUps"] });
   };
 
   const handleCancelAction = async (id: string) => {
     await api.cancelAction(id);
-    setPendingActions((prev) => prev.filter((a) => a.id !== id));
+    setPendingActions((prev) => prev.filter((action) => action.id !== id));
   };
 
   const handleCardRespond = async (
@@ -117,73 +206,119 @@ export const HomeChatPage: React.FC = () => {
     }
   };
 
-  const greeting =
-    language === "hi"
-      ? `नमस्ते ${farmer?.name || ""}`
-      : `Hello ${farmer?.name || ""}`;
+  const greeting = language === "hi" ? `नमस्ते ${farmer?.name || ""}` : `Hello ${farmer?.name || ""}`;
+  const welcomeTitle =
+    language === "hi" ? "आज मैं आपकी क्या मदद करूँ?" : "What can I help you with today?";
+  const thinkingLabel = language === "hi" ? "जवाब तैयार कर रहा हूँ..." : "Thinking through your question...";
 
-  const starterChips =
-    language === "hi"
-      ? ["आज बेचूँ या रखूँ?", "मंडी भाव क्या है?", "आज सिंचाई करूँ?"]
-      : ["Sell now or store?", "What's the mandi price?", "Should I irrigate today?"];
+  const suggestions = [
+    {
+      icon: TrendingUp,
+      label: language === "hi" ? "मंडी भाव और बिक्री" : "Market prices & selling",
+      prompt: language === "hi" ? "मेरी फसल का आज का मंडी भाव क्या है?" : "What is today's mandi price for my crop?",
+      tone: "bg-leaf-50 text-leaf-700",
+    },
+    {
+      icon: CloudSun,
+      label: language === "hi" ? "आज का मौसम" : "Today's weather",
+      prompt: language === "hi" ? "आज मौसम कैसा रहेगा?" : "What should I expect from today's weather?",
+      tone: "bg-sky-50 text-sky-700",
+    },
+    {
+      icon: Droplets,
+      label: language === "hi" ? "सिंचाई की सलाह" : "Irrigation advice",
+      prompt: language === "hi" ? "क्या आज मुझे सिंचाई करनी चाहिए?" : "Should I irrigate my field today?",
+      tone: "bg-saffron-50 text-saffron-700",
+    },
+    {
+      icon: Sprout,
+      label: language === "hi" ? "फसल की देखभाल" : "Crop care",
+      prompt: language === "hi" ? "मेरी फसल के लिए अभी क्या ध्यान रखें?" : "What should I watch for in my crop right now?",
+      tone: "bg-cream-100 text-soil-800",
+    },
+  ];
 
   return (
     <AppShell>
-      <div className="space-y-4">
-        {/* Greeting */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-soil-900">{greeting}</h1>
-            <p className="text-xs text-soil-800/70">
-              {selectedPlot
-                ? `${selectedPlot.name} · ${selectedPlot.district}`
-                : t(language, "noPlot")}
-            </p>
+      <div className="mx-auto flex min-h-[calc(100dvh-9rem)] max-w-3xl flex-col">
+        <header className="mb-5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-soil-800/65">{greeting}</p>
+            <div className="mt-1 flex items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight text-soil-900">
+                {language === "hi" ? "आपका खेती साथी" : "Your farming companion"}
+              </h1>
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-leaf-100 text-leaf-700">
+                <Sprout className="h-4 w-4" />
+              </span>
+            </div>
           </div>
           {speaking && (
             <button
               onClick={stopSpeaking}
-              className="rounded-full bg-harvest-100 px-3 py-1.5 text-xs font-semibold text-harvest-700"
+              className="shrink-0 rounded-full bg-saffron-50 px-3 py-2 text-xs font-semibold text-saffron-700"
             >
               {t(language, "stopRead")}
             </button>
           )}
-        </div>
+        </header>
 
-        {/* S1 Follow-up price move alerts */}
-        {alertsQuery.data && alertsQuery.data.length > 0 && (
-          <div className="space-y-2">
-            {alertsQuery.data.map((al) => (
-              <div
-                key={al.recommendation_id}
-                className="flex items-start gap-2.5 rounded-2xl border border-harvest-600/30 bg-harvest-50 p-3 text-sm text-harvest-700"
-              >
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-                <span>{language === "hi" ? al.message_hi : al.message_en}</span>
-              </div>
-            ))}
+        {selectedPlot ? (
+          <div className="mb-4 flex items-center gap-2 rounded-2xl border border-leaf-600/15 bg-white px-4 py-3 text-sm shadow-soft">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-leaf-50 text-leaf-700">
+              <Sprout className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold text-soil-900">
+                {selectedPlot.name} <span className="font-normal text-soil-800/60">· {cropLabel(language, selectedPlot.crop)}</span>
+              </p>
+              <p className="flex items-center gap-1 text-xs text-soil-800/60">
+                <MapPin className="h-3 w-3" />
+                {selectedPlot.district}
+              </p>
+            </div>
+            <span className="rounded-full bg-leaf-50 px-2.5 py-1 text-[11px] font-semibold text-leaf-700">
+              {language === "hi" ? "चुना हुआ खेत" : "Selected farm"}
+            </span>
           </div>
+        ) : (
+          <button
+            onClick={() => navigate("/farm")}
+            className="mb-4 flex items-center justify-between rounded-2xl border border-dashed border-leaf-600/30 bg-white px-4 py-3 text-left text-sm text-leaf-800"
+          >
+            <span>{language === "hi" ? "अपनी फसल की खास सलाह के लिए खेत जोड़ें" : "Add a farm for advice tailored to your crops"}</span>
+            <Sprout className="h-5 w-5 shrink-0" />
+          </button>
         )}
 
-        {/* Pending two-step action confirmations */}
-        {pendingActions.map((pa) => (
+        {alertsQuery.data?.map((alert) => (
           <div
-            key={pa.id}
-            className="rounded-2xl border-2 border-leaf-600 bg-leaf-50 p-4 shadow-sm"
+            key={alert.recommendation_id}
+            className="mb-3 flex items-start gap-2.5 rounded-2xl border border-harvest-600/25 bg-harvest-50 p-3 text-sm text-harvest-700"
+          >
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+            <span>{language === "hi" ? alert.message_hi : alert.message_en}</span>
+          </div>
+        ))}
+
+        {pendingActions.map((action) => (
+          <div
+            key={action.id}
+            className="mb-3 rounded-2xl border border-leaf-600/25 bg-leaf-50 p-4"
           >
             <p className="text-sm font-bold text-leaf-800">
-              {language === "hi" ? pa.summary_hi : pa.summary_en}
+              {language === "hi" ? action.summary_hi : action.summary_en}
             </p>
             <div className="mt-3 flex gap-2">
               <button
-                onClick={() => void handleConfirmAction(pa.id)}
+                onClick={() => void handleConfirmAction(action.id)}
                 className="touch-target flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-leaf-600 py-2 text-sm font-bold text-white"
               >
                 <Check className="h-4 w-4" />
                 {t(language, "confirm")}
               </button>
               <button
-                onClick={() => void handleCancelAction(pa.id)}
+                onClick={() => void handleCancelAction(action.id)}
                 className="touch-target flex items-center justify-center gap-1 rounded-xl border border-soil-800/20 bg-white px-4 py-2 text-sm font-semibold"
               >
                 <X className="h-4 w-4" />
@@ -193,158 +328,251 @@ export const HomeChatPage: React.FC = () => {
           </div>
         ))}
 
-        {/* Today's Decision Card */}
-        {!selectedPlot ? (
-          <EmptyState
-            title={t(language, "noPlot")}
-            action={
-              <button
-                onClick={() => navigate("/farm")}
-                className="rounded-xl bg-leaf-600 px-4 py-2 text-sm font-semibold text-white"
-              >
-                {t(language, "farmTile")}
-              </button>
-            }
-          />
-        ) : todayQuery.isLoading ? (
-          <LoadingState label={t(language, "loading")} />
-        ) : todayQuery.isError ? (
+        {todayQuery.data && (
+          <details className="group mb-4 overflow-hidden rounded-2xl border border-soil-800/10 bg-white shadow-soft">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+              <span className="flex items-center gap-2 text-sm font-semibold text-soil-900">
+                <Sparkles className="h-4 w-4 text-harvest-600" />
+                {language === "hi" ? "आज की खेत सलाह" : "Today's field advice"}
+              </span>
+              <span className="text-xs font-medium text-leaf-700 group-open:hidden">
+                {language === "hi" ? "देखें" : "View"}
+              </span>
+              <span className="hidden text-xs font-medium text-leaf-700 group-open:inline">
+                {language === "hi" ? "छिपाएं" : "Hide"}
+              </span>
+            </summary>
+            <div className="border-t border-soil-800/10 p-3">
+              <DecisionCardView
+                card={todayQuery.data}
+                language={language}
+                onSpeak={speak}
+                onRespond={(payload) => handleCardRespond(todayQuery.data!.id, payload)}
+                compact
+              />
+            </div>
+          </details>
+        )}
+
+        {todayQuery.isError && (
           <ErrorBanner
-            message={language === "hi" ? "आज का कार्ड लोड नहीं हुआ।" : "Could not load today's card."}
+            message={language === "hi" ? "आज की सलाह लोड नहीं हुई।" : "Today's advice could not be loaded."}
             onRetry={() => void todayQuery.refetch()}
             retryLabel={t(language, "retry")}
           />
-        ) : todayQuery.data ? (
-          <DecisionCardView
-            card={todayQuery.data}
-            language={language}
-            onSpeak={speak}
-            onRespond={(payload) => handleCardRespond(todayQuery.data.id, payload)}
-          />
-        ) : null}
+        )}
 
-        {/* Chat transcript */}
-        <div className="space-y-3">
-          {messages.map((m, idx) => (
-            <div key={idx} className={`space-y-2 ${m.role === "user" ? "flex justify-end" : ""}`}>
-              <div
-                className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm ${
-                  m.role === "user"
-                    ? "bg-leaf-600 text-white"
-                    : m.safety_flag?.startsWith("emergency")
-                      ? "border-2 border-red-500 bg-red-50 font-semibold text-red-900"
-                      : "border border-soil-800/10 bg-white text-soil-900"
-                }`}
-              >
-                <p className="whitespace-pre-line">{m.content}</p>
-                {m.role === "assistant" && (
-                  <button
-                    type="button"
-                    onClick={() => speak(m.content)}
-                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-leaf-700"
-                  >
-                    <Volume2 className="h-3.5 w-3.5" />
-                    {t(language, "readAloud")}
-                  </button>
-                )}
-              </div>
-              {m.card && (
-                <DecisionCardView
-                  card={m.card}
-                  language={language}
-                  onSpeak={speak}
-                  onRespond={(payload) => handleCardRespond(m.card!.id, payload)}
-                  compact
-                />
-              )}
+        <section
+          aria-live="polite"
+          aria-label={language === "hi" ? "चैट संदेश" : "Chat messages"}
+          className="flex-1 space-y-5 pb-5"
+        >
+          {messages.length === 0 && chatHistoryQuery.isLoading ? (
+            <div className="flex min-h-48 items-center justify-center text-sm text-soil-800/60" role="status">
+              {t(language, "loading")}
             </div>
-          ))}
-        </div>
+          ) : messages.length === 0 ? (
+            <div className="animate-fade-up py-7 sm:py-12">
+              <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-leaf-600 text-white shadow-soft">
+                <Sparkles className="h-7 w-7" />
+              </div>
+              <h2 className="text-center text-2xl font-bold tracking-tight text-soil-900 sm:text-3xl">
+                {welcomeTitle}
+              </h2>
+              <p className="mx-auto mt-2 max-w-md text-center text-sm leading-6 text-soil-800/65">
+                {language === "hi"
+                  ? "मंडी, मौसम, फसल या खेती से जुड़ा कोई भी सवाल पूछें। मैं आपकी भाषा में मदद करूँगा।"
+                  : "Ask me anything about markets, weather, crops, or farming. I’m here to help."}
+              </p>
+              <div className="mt-7 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {suggestions.map(({ icon: Icon, label, prompt, tone }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={sending}
+                    onClick={() => void sendMessage(prompt)}
+                    className="group flex min-h-[76px] items-center gap-3 rounded-2xl border border-soil-800/10 bg-white p-3.5 text-left shadow-soft transition hover:-translate-y-0.5 hover:border-leaf-600/30 hover:shadow-card disabled:opacity-60"
+                  >
+                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone}`}>
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-soil-900">{label}</span>
+                      <span className="mt-0.5 block truncate text-xs text-soil-800/55">{prompt}</span>
+                    </span>
+                    <ArrowUp className="h-4 w-4 rotate-45 text-soil-800/35 transition group-hover:text-leaf-700" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((message, index) => {
+              const isUser = message.role === "user";
+              const isActiveAssistant = sending && index === messages.length - 1 && !isUser;
+              return (
+                <article
+                  key={message.id || index}
+                  className={`animate-fade-up flex gap-2.5 ${isUser ? "justify-end" : "justify-start"}`}
+                >
+                  {!isUser && (
+                    <span className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-leaf-100 text-leaf-700">
+                      <Sprout className="h-4 w-4" />
+                    </span>
+                  )}
+                  <div className={`min-w-0 ${isUser ? "max-w-[88%]" : "w-full max-w-[calc(100%-2.75rem)]"}`}>
+                    <div
+                      className={`rounded-2xl px-4 py-3 text-sm leading-7 ${
+                        isUser
+                          ? "rounded-br-md bg-leaf-600 text-white shadow-soft"
+                          : message.safety_flag?.startsWith("emergency")
+                            ? "rounded-tl-md border border-red-300 bg-red-50 text-red-900"
+                            : "rounded-tl-md border border-soil-800/10 bg-white text-soil-900 shadow-soft"
+                      }`}
+                    >
+                      <p className={`whitespace-pre-wrap ${isActiveAssistant && message.content ? "streaming-cursor" : ""}`}>
+                        {message.content || (isActiveAssistant ? streamStatus || thinkingLabel : "")}
+                      </p>
+                      {isActiveAssistant && !message.content && !streamStatus && (
+                        <span className="inline-flex gap-1 pt-1" aria-label={thinkingLabel}>
+                          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-leaf-600 [animation-delay:-0.3s]" />
+                          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-leaf-600 [animation-delay:-0.15s]" />
+                          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-leaf-600" />
+                        </span>
+                      )}
+                    </div>
+                    {!isUser && message.content && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+                        <button
+                          type="button"
+                          onClick={() => speak(message.content)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-soil-800/60 hover:text-leaf-700"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                          {t(language, "readAloud")}
+                        </button>
+                        {message.used_fallback && (
+                          <span className="text-[11px] text-harvest-700">
+                            {language === "hi" ? "सीमित सेवा" : "Limited service"}
+                          </span>
+                        )}
+                        {message.sources?.length ? (
+                          <span className="text-[11px] text-soil-800/50">
+                            {language === "hi" ? "स्रोत" : "Sources"}: {message.sources.map((source) => source.name).join(" · ")}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                    {message.card && (
+                      <div className="mt-3">
+                        <DecisionCardView
+                          card={message.card}
+                          language={language}
+                          onSpeak={speak}
+                          onRespond={(payload) => handleCardRespond(message.card!.id, payload)}
+                          compact
+                        />
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </section>
 
-        {(chatErr || speechErr) && <ErrorBanner message={(chatErr || speechErr)!} />}
+        {(chatErr || speechErr) && <ErrorBanner message={chatErr || speechErr || ""} />}
 
         {heardText && (
-          <p className="text-center text-xs text-soil-800/70">
+          <p className="mb-2 text-center text-xs text-soil-800/65">
             {language === "hi" ? "सुना गया: " : "Heard: "}
             <span className="font-semibold">“{heardText}”</span>
           </p>
         )}
 
-        {/* Quick starter chips */}
-        <div className="flex flex-wrap justify-center gap-2">
-          {starterChips.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              disabled={sending}
-              onClick={() => void sendMessage(chip)}
-              className="rounded-full border border-leaf-600/30 bg-white px-3.5 py-2 text-xs font-semibold text-leaf-800 hover:bg-leaf-50"
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-
-        {/* Very large Microphone button + small keyboard toggle */}
-        <div className="sticky bottom-3 flex flex-col items-center gap-3 rounded-3xl border border-soil-800/10 bg-white/95 p-4 shadow-lg backdrop-blur">
-          {showKeyboard && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void sendMessage(inputText);
-              }}
-              className="flex w-full gap-2"
-            >
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder={t(language, "askPlaceholder")}
-                className="flex-1 rounded-2xl border border-soil-800/20 px-4 py-3 text-sm"
-              />
+        {messages.length > 0 && quickReplies.length > 0 && !sending && (
+          <div className="mb-2 flex flex-wrap justify-center gap-2">
+            {quickReplies.map((suggestion) => (
               <button
-                type="submit"
-                disabled={sending || !inputText.trim()}
-                className="flex h-12 w-12 items-center justify-center rounded-2xl bg-leaf-600 text-white disabled:opacity-50"
-                aria-label={t(language, "send")}
+                key={suggestion}
+                type="button"
+                disabled={sending}
+                onClick={() => void sendMessage(suggestion)}
+                className="rounded-full border border-leaf-600/20 bg-white px-3.5 py-2 text-xs font-medium text-leaf-800 transition hover:border-leaf-600/40 hover:bg-leaf-50 disabled:opacity-50"
               >
-                <Send className="h-5 w-5" />
+                {suggestion}
               </button>
-            </form>
-          )}
+            ))}
+          </div>
+        )}
 
-          <div className="flex w-full items-center justify-center gap-5">
-            <button
-              type="button"
-              onClick={() => setShowKeyboard((s) => !s)}
-              className="flex h-12 w-12 items-center justify-center rounded-2xl border border-soil-800/15 bg-soil-50 text-soil-800"
-              aria-label="Toggle keyboard"
-            >
-              <Keyboard className="h-5 w-5" />
-            </button>
-
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendMessage(inputText);
+          }}
+          className="sticky bottom-2 z-10 rounded-[1.6rem] border border-soil-800/10 bg-white/95 p-2.5 shadow-card backdrop-blur-md"
+        >
+          <div className="flex items-end gap-2">
             <button
               type="button"
               disabled={sending}
               onClick={() => toggleListening((transcript) => void sendMessage(transcript))}
-              className={`flex h-20 w-20 items-center justify-center rounded-full text-white shadow-lg transition active:scale-95 ${
-                listening ? "mic-listening bg-red-600" : "bg-leaf-600 hover:bg-leaf-700"
+              className={`touch-target flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white transition active:scale-95 disabled:opacity-50 ${
+                listening ? "mic-listening bg-red-600" : "bg-saffron-500 hover:bg-saffron-600"
               }`}
               aria-label={listening ? t(language, "listening") : t(language, "tapToSpeak")}
             >
-              {listening ? <MicOff className="h-9 w-9" /> : <Mic className="h-9 w-9" />}
+              {listening ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
             </button>
-
-            <div className="w-12" />
+            <label className="sr-only" htmlFor="chat-message">
+              {t(language, "askPlaceholder")}
+            </label>
+            <textarea
+              id="chat-message"
+              rows={1}
+              value={inputText}
+              onChange={(event) => setInputText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void sendMessage(inputText);
+                }
+              }}
+              placeholder={t(language, "askPlaceholder")}
+              className="max-h-32 min-h-12 flex-1 resize-y rounded-2xl border-0 bg-transparent px-2 py-3 text-sm leading-6 text-soil-900 outline-none placeholder:text-soil-800/45 focus:ring-0"
+            />
+            {sending ? (
+              <button
+                type="button"
+                onClick={stopGeneration}
+                className="touch-target flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-soil-800/15 bg-soil-50 text-soil-800"
+                aria-label={language === "hi" ? "जवाब रोकें" : "Stop response"}
+              >
+                <Square className="h-4 w-4 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!inputText.trim()}
+                className="touch-target flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-leaf-600 text-white transition hover:bg-leaf-700 disabled:bg-soil-100 disabled:text-soil-800/35"
+                aria-label={t(language, "send")}
+              >
+                <ArrowUp className="h-5 w-5" />
+              </button>
+            )}
           </div>
-          <p className="text-xs font-medium text-soil-800/70">
+          <p className="pt-1 text-center text-[10px] text-soil-800/45">
             {sending
-              ? t(language, "loading")
+              ? language === "hi"
+                ? "जवाब तैयार हो रहा है · रोकने के लिए बटन दबाएं"
+                : "A reply is being generated · tap stop to cancel"
               : listening
                 ? t(language, "listening")
-                : t(language, "tapToSpeak")}
+                : language === "hi"
+                  ? "AI से सलाह लें · ज़रूरी फैसलों में आधिकारिक जानकारी भी जांचें"
+                  : "AI guidance · verify important decisions with official sources"}
           </p>
-        </div>
+        </form>
       </div>
     </AppShell>
   );

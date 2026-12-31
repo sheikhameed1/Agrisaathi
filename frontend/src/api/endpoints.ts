@@ -1,6 +1,7 @@
 import type {
   AuthSessionResponse,
   CalculatorResult,
+  ChatMessage,
   ConstraintItem,
   DecisionCard,
   FarmerProfile,
@@ -195,6 +196,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ message, language, plot_id: plotId }),
     });
+  },
+
+  getChatHistory(limit = 30): Promise<ChatMessage[]> {
+    return apiFetch<ChatMessage[]>(`/chat/history?limit=${limit}`);
   },
 
   async streamChat(

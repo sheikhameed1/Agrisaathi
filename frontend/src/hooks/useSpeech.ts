@@ -29,7 +29,12 @@ export function useSpeech(language: Language, rate = 1.0) {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = language === "hi" ? "hi-IN" : "en-IN";
+      const speechLanguage = language === "hi" ? "hi-IN" : "en-IN";
+      utter.lang = speechLanguage;
+      const voice = window.speechSynthesis
+        .getVoices()
+        .find((candidate) => candidate.lang.toLowerCase() === speechLanguage.toLowerCase());
+      if (voice) utter.voice = voice;
       utter.rate = rate;
       utter.onstart = () => setSpeaking(true);
       utter.onend = () => setSpeaking(false);

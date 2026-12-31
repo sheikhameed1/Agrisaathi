@@ -190,7 +190,7 @@ class ChatOrchestrator:
         dispatcher: ToolDispatcher,
         word_delay_s: float = 0.015,
     ) -> AsyncIterator[dict[str, Any]]:
-        """Yield structured SSE events: status, token, card, pending_action, meta, done."""
+        """Yield status, streamed tokens, tool results, metadata, and stream errors."""
         farmer_id = farmer["id"]
         await self.chat_repo.insert_message(
             farmer_id=farmer_id, plot_id=plot_id, role="user", content=message
@@ -243,20 +243,30 @@ class ChatOrchestrator:
         )
         used_tools: set[str] = set()
         final_text = ""
+        streamed_parts: list[str] = []
 
         try:
-            # 3. Manual tool-calling loop (max 5 rounds, preserves raw_content / thought signatures)
-            for _round in range(self.settings.ai_max_tool_rounds):
-                llm_res = await self.llm.generate_with_tools(
+            # 3. Stream each model turn so final replies are generated directly into the chat.
+            for _ in range(self.settings.ai_max_tool_rounds):
+                llm_res = None
+                async for stream_event in self.llm.stream_generate_with_tools(
                     system_prompt=system_prompt,
                     contents=contents,
                     tool_declarations=TOOL_DECLARATIONS,
-                )
+                ):
+                    if stream_event.text:
+                        streamed_parts.append(stream_event.text)
+                        yield {"type": "token", "text": stream_event.text}
+                    if stream_event.result is not None:
+                        llm_res = stream_event.result
+
+                if llm_res is None:
+                    raise RuntimeError("Gemini stream ended without a model result.")
                 if llm_res.raw_content is not None:
                     contents.append(llm_res.raw_content)
 
                 if not llm_res.tool_calls:
-                    final_text = llm_res.text
+                    final_text = "".join(streamed_parts).strip() or llm_res.text
                     break
 
                 tool_responses: list[tuple[str, dict[str, Any]]] = []
@@ -270,27 +280,39 @@ class ChatOrchestrator:
                     tool_responses.append((tc.name, res))
                 contents.append(self.llm.make_tool_response_content(tool_responses))
 
-            # 4. Stream final reply
-            streamed_parts: list[str] = []
-            if not final_text and hasattr(self.llm, "stream_generate"):
-                async for delta in self.llm.stream_generate(
-                    system_prompt=system_prompt, contents=contents
-                ):
-                    streamed_parts.append(delta)
-                    yield {"type": "token", "text": delta}
+            if not final_text and streamed_parts:
                 final_text = "".join(streamed_parts).strip()
-            else:
-                if not final_text:
-                    final_text = (
-                        "मैंने जानकारी जांच ली है। कृपया नीचे दिया गया कार्ड देखें।"
-                        if language == "hi"
-                        else "I checked your farm data. Please review the card below."
-                    )
+            if not final_text:
+                final_text = (
+                    "मैंने जानकारी जांच ली है। कृपया नीचे दिया गया कार्ड देखें।"
+                    if language == "hi"
+                    else "I checked your farm data. Please review the card below."
+                )
                 async for chunk in _yield_word_chunks(final_text, delay_s=word_delay_s):
                     yield {"type": "token", "text": chunk}
 
         except Exception as exc:
-            logger.warning("Gemini streaming failed; using rule-based fallback: %s", exc)
+            logger.warning("Gemini streaming failed: %s", exc)
+            if streamed_parts:
+                final_text = "".join(streamed_parts).strip()
+                if final_text:
+                    await self.chat_repo.insert_message(
+                        farmer_id=farmer_id,
+                        plot_id=plot_id,
+                        role="assistant",
+                        content=final_text,
+                        metadata={"sources": dispatcher.sources, "partial": True},
+                    )
+                yield {
+                    "type": "error",
+                    "message": (
+                        "जवाब बीच में रुक गया। कृपया फिर कोशिश करें।"
+                        if language == "hi"
+                        else "The reply was interrupted. Please try again."
+                    ),
+                }
+                yield {"type": "done"}
+                return
             fb = await self._build_fallback(farmer_id, plot_id, language, str(exc))
             async for chunk in _yield_word_chunks(fb["reply"], delay_s=word_delay_s):
                 yield {"type": "token", "text": chunk}
@@ -345,9 +367,9 @@ class ChatOrchestrator:
             card = None
 
         reply = (
-            "AI चैट अभी उपलब्ध नहीं है (कृपया backend/.env में GEMINI_API_KEY जांचें), लेकिन आपका नियम-आधारित निर्णय कार्ड और मंडी/मौसम स्क्रीन काम कर रही हैं।"
+            "AI चैट से अभी जवाब नहीं मिल रहा है। मैंने नियम-आधारित सलाह तैयार की है; कृपया कुछ देर बाद फिर कोशिश करें।"
             if language == "hi"
-            else "AI chat is temporarily unavailable (check GEMINI_API_KEY in backend/.env), but your rule-based decision card and Market/Weather screens are working normally."
+            else "The AI reply is temporarily unavailable. I prepared rule-based advice; please try again shortly."
         )
         await self.chat_repo.insert_message(
             farmer_id=farmer_id,

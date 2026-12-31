@@ -98,12 +98,9 @@ def check_chat_rate_limit(session: CurrentSession = Depends(get_current_session)
 
 
 def get_gemini_provider(settings: Settings = Depends(get_settings)) -> GeminiProvider | None:
-    if not settings.gemini_api_key:
+    if not settings.gemini_api_key.strip():
         return None
-    try:
-        return GeminiProvider(settings)
-    except Exception:
-        return None
+    return GeminiProvider(settings)
 
 
 def build_auth_service(conn: AsyncConnection, settings: Settings) -> AuthService:

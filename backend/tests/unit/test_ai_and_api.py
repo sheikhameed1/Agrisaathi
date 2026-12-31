@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.ai.base import LLMResult, ToolCallRequest
+from app.ai.base import LLMResult, LLMStreamEvent, ToolCallRequest
 from app.ai.orchestrator import ChatOrchestrator
 from app.ai.rag import chunk_text_by_words
 from app.ai.tools import TOOL_DECLARATIONS
@@ -38,20 +38,30 @@ def test_rag_chunking_with_overlap() -> None:
 async def test_orchestrator_preserves_raw_content_and_loops_tools() -> None:
     farmer = {"id": uuid4(), "name": "Test Farmer", "language": "hi"}
     raw_turn_1 = SimpleNamespace(role="model", parts=["thought-sig-token"])
+    stream_calls = []
 
-    mock_llm = SimpleNamespace(
-        make_user_content=lambda text: {"role": "user", "text": text},
-        make_tool_response_content=lambda resps: {"role": "tool", "responses": resps},
-        generate_with_tools=AsyncMock(
-            side_effect=[
-                LLMResult(
+    async def _fake_stream_with_tools(**kwargs):
+        assert kwargs["tool_declarations"]
+        stream_calls.append(kwargs)
+        if len(stream_calls) == 1:
+            yield LLMStreamEvent(
+                result=LLMResult(
                     text="",
                     tool_calls=[ToolCallRequest(name="get_market_prices", args={"commodity": "potato"})],
                     raw_content=raw_turn_1,
-                ),
-                LLMResult(text="आलू का ताज़ा भाव ₹890 प्रति क्विंटल है।", tool_calls=[], raw_content=None),
-            ]
-        ),
+                )
+            )
+            return
+        answer = "आलू का ताज़ा भाव ₹890 प्रति क्विंटल है।"
+        for text in ("आलू का ", "ताज़ा भाव ", "₹890 प्रति क्विंटल है।"):
+            yield LLMStreamEvent(text=text)
+        yield LLMStreamEvent(result=LLMResult(text=answer))
+
+    mock_llm = SimpleNamespace(
+        make_user_content=lambda text: {"role": "user", "text": text},
+        make_model_content=lambda text: {"role": "model", "text": text},
+        make_tool_response_content=lambda resps: {"role": "tool", "responses": resps},
+        stream_generate_with_tools=_fake_stream_with_tools,
     )
 
     chat_repo = SimpleNamespace(insert_message=AsyncMock())
@@ -77,9 +87,9 @@ async def test_orchestrator_preserves_raw_content_and_loops_tools() -> None:
     )
     assert "₹890" in out["reply"]
     assert out["used_fallback"] is False
-    assert mock_llm.generate_with_tools.await_count == 2
+    assert len(stream_calls) == 2
     # Confirm raw_content from turn 1 was passed back verbatim on turn 2
-    second_call_contents = mock_llm.generate_with_tools.await_args_list[1].kwargs["contents"]
+    second_call_contents = stream_calls[1]["contents"]
     assert raw_turn_1 in second_call_contents
 
 
@@ -106,9 +116,20 @@ async def test_orchestrator_emergency_blocks_llm() -> None:
 
 
 async def test_orchestrator_fallback_when_gemini_fails() -> None:
+    class _FailedStream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> LLMStreamEvent:
+            raise RuntimeError("API timeout")
+
+    def _stream_failure(**kwargs):
+        assert kwargs["tool_declarations"]
+        return _FailedStream()
+
     mock_llm = SimpleNamespace(
         make_user_content=lambda text: text,
-        generate_with_tools=AsyncMock(side_effect=RuntimeError("API timeout")),
+        stream_generate_with_tools=_stream_failure,
     )
     fake_card = {"id": str(uuid4()), "action": "sell_now", "sources": [{"name": "DB", "date": "2026-12-30"}]}
     orch = ChatOrchestrator(
@@ -133,26 +154,30 @@ async def test_orchestrator_stream_emits_status_tokens_meta_done() -> None:
     farmer = {"id": uuid4(), "name": "Test Farmer", "language": "hi"}
     raw_turn_1 = SimpleNamespace(role="model", parts=["sig"])
 
-    async def _fake_stream(**_kwargs):
-        yield "आलू "
-        yield "₹890/क्विंटल "
-        yield "है।"
+    stream_round = 0
+
+    async def _fake_stream_with_tools(**kwargs):
+        assert kwargs["tool_declarations"]
+        nonlocal stream_round
+        stream_round += 1
+        if stream_round == 1:
+            yield LLMStreamEvent(
+                result=LLMResult(
+                    text="",
+                    tool_calls=[ToolCallRequest(name="get_market_prices", args={"commodity": "potato"})],
+                    raw_content=raw_turn_1,
+                )
+            )
+            return
+        for text in ("आलू ", "₹890/क्विंटल ", "है।"):
+            yield LLMStreamEvent(text=text)
+        yield LLMStreamEvent(result=LLMResult(text="आलू ₹890/क्विंटल है।"))
 
     mock_llm = SimpleNamespace(
         make_user_content=lambda text: {"role": "user", "text": text},
         make_model_content=lambda text: {"role": "model", "text": text},
         make_tool_response_content=lambda resps: {"role": "tool", "responses": resps},
-        stream_generate=_fake_stream,
-        generate_with_tools=AsyncMock(
-            side_effect=[
-                LLMResult(
-                    text="",
-                    tool_calls=[ToolCallRequest(name="get_market_prices", args={"commodity": "potato"})],
-                    raw_content=raw_turn_1,
-                ),
-                LLMResult(text="", tool_calls=[], raw_content=None),
-            ]
-        ),
+        stream_generate_with_tools=_fake_stream_with_tools,
     )
 
     orch = ChatOrchestrator(
