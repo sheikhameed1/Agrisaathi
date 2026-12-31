@@ -71,16 +71,13 @@ def calculate_sell_or_store(
     if is_potato and data.eligible_private_cold_storage:
         subsidy = _money(min(SUBSIDY_RATE_PER_Q * q, SUBSIDY_MAX_CAP))
 
-    # Prefill missing scenario prices with latest price (explicitly labelled NOT a forecast)
     labels: dict[str, str] = {"price_now": data.price_now_source}
-    p_low = data.price_later_low_q if data.price_later_low_q is not None else p_now
-    p_exp = data.price_later_expected_q if data.price_later_expected_q is not None else p_now
-    p_high = data.price_later_high_q if data.price_later_high_q is not None else p_now
-    if any(
-        v is None
-        for v in (data.price_later_low_q, data.price_later_expected_q, data.price_later_high_q)
-    ):
-        labels["price_later"] = "estimate, not a forecast (prefilled with current modal price)"
+    p_low = data.price_later_low_q
+    p_exp = data.price_later_expected_q
+    p_high = data.price_later_high_q
+    has_full_range = all(v is not None for v in (p_low, p_exp, p_high))
+    if not has_full_range:
+        labels["price_later"] = "missing; storage cannot be compared"
     else:
         labels["price_later"] = "farmer-entered scenario, not a forecast"
 
@@ -93,7 +90,8 @@ def calculate_sell_or_store(
     effective_qty = _qty(q * loss_factor)
 
     scenarios: list[ScenarioBreakdown] = []
-    for label, later_price in (("low", p_low), ("expected", p_exp), ("high", p_high)):
+    scenario_prices = (( "low", p_low), ("expected", p_exp), ("high", p_high)) if has_full_range else ()
+    for label, later_price in scenario_prices:
         gross = _money(effective_qty * later_price)
         commission = _money(gross * comm_rate)
         # Loading/weighing and transport incurred on the initial stored quantity or sold quantity;
@@ -119,7 +117,8 @@ def calculate_sell_or_store(
             )
         )
 
-    low_sc, exp_sc, _high_sc = scenarios
+    low_sc = scenarios[0] if len(scenarios) > 0 else None
+    exp_sc = scenarios[1] if len(scenarios) > 1 else None
 
     # Wheat / paddy government procurement at MSP (only when centre is open)
     procurement: ProcurementBreakdown | None = None
@@ -181,7 +180,14 @@ def calculate_sell_or_store(
         and data.later_sale_date > data.cash_by
     )
 
-    if cash_split is not None and not later_after_cash_due and cash_split.sell_now_qty_q >= q:
+    if not has_full_range:
+        suggested: Literal[
+            "sell_now", "store", "procurement_msp", "split_sell_and_store", "ask_minimum_price"
+        ] = "ask_minimum_price"
+        reason_lines.append(
+            "Cannot compare storage: enter low, expected and high later prices."
+        )
+    elif cash_split is not None and not later_after_cash_due and cash_split.sell_now_qty_q >= q:
         suggested: Literal[
             "sell_now", "store", "procurement_msp", "split_sell_and_store", "ask_minimum_price"
         ] = "sell_now"

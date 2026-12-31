@@ -1,6 +1,5 @@
 """Manual multi-round AI chat orchestrator with SSE streaming, multi-turn memory, & fallback."""
 
-import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -67,8 +66,6 @@ async def _yield_word_chunks(text: str, delay_s: float = 0.015) -> AsyncIterator
     for i, word in enumerate(words):
         chunk = word if i == len(words) - 1 else word + " "
         yield chunk
-        if delay_s > 0:
-            await asyncio.sleep(delay_s)
 
 
 def _take_complete_words(buffer: str, *, flush: bool = False) -> tuple[list[str], str]:
@@ -204,6 +201,7 @@ class ChatOrchestrator:
             plot_id=plot_id,
             dispatcher=dispatcher,
             word_delay_s=0.0,
+            persist_user_message=False,
         ):
             etype = event["type"]
             if etype == "token":
@@ -238,13 +236,15 @@ class ChatOrchestrator:
         language: str,
         plot_id: UUID | None,
         dispatcher: ToolDispatcher,
-        word_delay_s: float = 0.015,
+        word_delay_s: float = 0.0,
+        persist_user_message: bool = True,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield status, streamed tokens, tool results, metadata, and stream errors."""
         farmer_id = farmer["id"]
-        await self.chat_repo.insert_message(
-            farmer_id=farmer_id, plot_id=plot_id, role="user", content=message
-        )
+        if persist_user_message:
+            await self.chat_repo.insert_message(
+                farmer_id=farmer_id, plot_id=plot_id, role="user", content=message
+            )
 
         # 1. Deterministic server-side safety check BEFORE calling LLM
         safety = check_user_message_safety(message)
@@ -299,8 +299,6 @@ class ChatOrchestrator:
                         chunks, stream_buffer = _take_complete_words(stream_buffer)
                         for chunk in chunks:
                             yield {"type": "token", "text": chunk}
-                            if word_delay_s > 0:
-                                await asyncio.sleep(word_delay_s)
                     if stream_event.result is not None:
                         llm_res = stream_event.result
 
@@ -369,8 +367,6 @@ class ChatOrchestrator:
         chunks, _ = _take_complete_words(stream_buffer, flush=True)
         for chunk in chunks:
             yield {"type": "token", "text": chunk}
-            if word_delay_s > 0:
-                await asyncio.sleep(word_delay_s)
 
         await self.chat_repo.insert_message(
             farmer_id=farmer_id,

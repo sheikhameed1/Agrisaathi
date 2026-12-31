@@ -62,6 +62,9 @@ async def create_plot(
             "irrigation_type": req.irrigation_type,
             "storage_access": req.storage_access,
             "min_acceptable_price_q": req.min_acceptable_price_q,
+            "price_later_low_q": req.price_later_low_q,
+            "price_later_expected_q": req.price_later_expected_q,
+            "price_later_high_q": req.price_later_high_q,
             "cash_needed": req.cash_needed,
             "cash_by": req.cash_by,
             "is_harvested": req.is_harvested,
@@ -111,6 +114,7 @@ async def update_plot(
         "name", "district", "crop", "variety", "sowing_date",
         "quantity_q", "irrigation_type", "storage_access",
         "min_acceptable_price_q", "cash_needed", "cash_by", "is_harvested",
+        "price_later_low_q", "price_later_expected_q", "price_later_high_q",
     ):
         if key in updates:
             merged[key] = updates[key]

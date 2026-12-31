@@ -62,6 +62,13 @@ async def chat(
 ) -> dict[str, Any]:
     lang = req.language or session.farmer["language"]
     chat_repo = ChatRepository(conn)
+    await chat_repo.insert_message(
+        farmer_id=session.farmer_id,
+        plot_id=req.plot_id,
+        role="user",
+        content=req.message,
+    )
+    await conn.commit()
     decision_svc = build_decision_service(conn, settings)
     action_svc = build_action_service(conn, settings)
     rag_svc = build_rag_service(conn, settings, gemini)
@@ -128,12 +135,20 @@ async def chat_stream(
 
     async def event_gen() -> AsyncIterator[str]:
         try:
+            await chat_repo.insert_message(
+                farmer_id=session.farmer_id,
+                plot_id=req.plot_id,
+                role="user",
+                content=req.message,
+            )
+            await conn.commit()
             async for event in orchestrator.stream_message(
                 farmer=session.farmer,
                 message=req.message,
                 language=lang,
                 plot_id=req.plot_id,
                 dispatcher=dispatcher,
+                persist_user_message=False,
             ):
                 yield f"data: {json.dumps(event, default=str, ensure_ascii=False)}\n\n"
             await conn.commit()

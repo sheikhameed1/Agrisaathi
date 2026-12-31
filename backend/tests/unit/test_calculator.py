@@ -61,6 +61,9 @@ def test_wheat_never_gets_potato_subsidy_and_compares_msp() -> None:
         crop="wheat",
         quantity_q=Decimal("50"),
         price_now_q=Decimal("2400"),
+        price_later_low_q=Decimal("2350"),
+        price_later_expected_q=Decimal("2450"),
+        price_later_high_q=Decimal("2550"),
         loading_weighing_q=Decimal("20"),
         transport_q=Decimal("30"),
         eligible_private_cold_storage=True,  # MUST be ignored for wheat
@@ -92,6 +95,19 @@ def test_no_minimum_price_asks_instead_of_storing() -> None:
     assert res.suggested_action == "ask_minimum_price"
 
 
+def test_missing_later_prices_never_get_invented_forecasts() -> None:
+    inp = CalculatorInput(
+        crop="potato",
+        quantity_q=Decimal("80"),
+        price_now_q=Decimal("900"),
+        min_acceptable_take_home_q=Decimal("900"),
+    )
+    res = calculate_sell_or_store(inp, confidence="low")
+    assert res.scenarios == []
+    assert res.suggested_action == "ask_minimum_price"
+    assert "cannot compare storage" in " ".join(res.reason_lines).lower()
+
+
 def test_low_confidence_never_recommends_store() -> None:
     inp = CalculatorInput(
         crop="potato",
@@ -112,6 +128,9 @@ def test_cash_need_split_computes_smallest_forced_qty_and_shortfall() -> None:
         crop="potato",
         quantity_q=Decimal("50"),
         price_now_q=Decimal("1000"),
+        price_later_low_q=Decimal("950"),
+        price_later_expected_q=Decimal("1050"),
+        price_later_high_q=Decimal("1150"),
         loading_weighing_q=Decimal("25"),
         transport_q=Decimal("25"),
         cash_needed=Decimal("20000"),

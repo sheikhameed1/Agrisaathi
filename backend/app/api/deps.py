@@ -1,6 +1,7 @@
 """FastAPI dependencies: DB connection, session cookie auth, CSRF check, service wiring."""
 
 from dataclasses import dataclass
+import ipaddress
 from typing import Any
 from uuid import UUID
 
@@ -32,8 +33,51 @@ from app.services.auth_service import AuthService
 from app.services.decision_service import DecisionService
 from app.services.market_weather_service import MarketWeatherService
 
-_auth_limiter = SlidingWindowRateLimiter(max_requests=15, window_seconds=60)
-_chat_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60)
+_auth_limiter: SlidingWindowRateLimiter | None = None
+_chat_limiter: SlidingWindowRateLimiter | None = None
+
+
+def _get_auth_limiter(settings: Settings) -> SlidingWindowRateLimiter:
+    global _auth_limiter
+    if _auth_limiter is None:
+        _auth_limiter = SlidingWindowRateLimiter(
+            max_requests=settings.rate_limit_auth_per_minute,
+            window_seconds=60,
+        )
+    return _auth_limiter
+
+
+def _get_chat_limiter(settings: Settings) -> SlidingWindowRateLimiter:
+    global _chat_limiter
+    if _chat_limiter is None:
+        _chat_limiter = SlidingWindowRateLimiter(
+            max_requests=settings.rate_limit_chat_per_minute,
+            window_seconds=60,
+        )
+    return _chat_limiter
+
+
+def _real_client_ip(request: Request, settings: Settings) -> str:
+    peer = request.client.host if request.client else ""
+    try:
+        peer_ip = ipaddress.ip_address(peer)
+        trusted = any(
+            peer_ip in ipaddress.ip_network(cidr.strip(), strict=False)
+            for cidr in settings.trusted_proxy_cidrs.split(",")
+            if cidr.strip()
+        )
+    except ValueError:
+        trusted = False
+    if trusted:
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        if forwarded:
+            candidate = forwarded.split(",")[0].strip()
+            try:
+                ipaddress.ip_address(candidate)
+                return candidate
+            except ValueError:
+                pass
+    return peer or "unknown"
 
 
 @dataclass
@@ -45,9 +89,12 @@ class CurrentSession:
     raw_token: str
 
 
-def check_auth_rate_limit(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
-    _auth_limiter.check(f"auth:{ip}")
+def check_auth_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> None:
+    ip = _real_client_ip(request, settings)
+    _get_auth_limiter(settings).check(f"auth:{ip}")
 
 
 async def get_current_session(
@@ -93,8 +140,11 @@ async def require_csrf(
     return session
 
 
-def check_chat_rate_limit(session: CurrentSession = Depends(get_current_session)) -> None:
-    _chat_limiter.check(f"chat:{session.farmer_id}")
+def check_chat_rate_limit(
+    session: CurrentSession = Depends(get_current_session),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    _get_chat_limiter(settings).check(f"chat:{session.farmer_id}")
 
 
 def get_gemini_provider(settings: Settings = Depends(get_settings)) -> GeminiProvider | None:

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core.config import Settings
+from app.clients.open_meteo_client import slice_hourly_from_kolkata_hour
 from app.services.market_weather_service import MarketWeatherService
 
 
@@ -56,3 +57,20 @@ async def test_market_refresh_does_not_log_upstream_error_details(caplog: pytest
 
     assert "secret-test-value" not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+def test_weather_next_6_hours_starts_at_current_kolkata_hour() -> None:
+    hourly_times = [f"2027-01-01T{hour:02d}:00" for hour in range(24)]
+    probabilities = list(range(24))
+    wind = [float(hour) for hour in range(24)]
+
+    start, probabilities_6, wind_6 = slice_hourly_from_kolkata_hour(
+        hourly_times,
+        probabilities,
+        wind,
+        now_hour=15,
+    )
+
+    assert start == 15
+    assert probabilities_6 == probabilities[15:21]
+    assert wind_6 == wind[15:21]

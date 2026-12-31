@@ -1,10 +1,30 @@
 """Open-Meteo weather client (non-government source, clearly labelled)."""
 
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any
 
 import httpx
+
+
+def slice_hourly_from_kolkata_hour(
+    hourly_times: list[str],
+    probability: list[int],
+    wind: list[float],
+    *,
+    now_hour: int,
+) -> tuple[int, list[int], list[float]]:
+    start = 0
+    if hourly_times:
+        try:
+            first_hour = datetime.fromisoformat(hourly_times[0].replace("Z", "+00:00")).hour
+        except (TypeError, ValueError):
+            first_hour = 0
+        start = max(0, now_hour - first_hour)
+    end_24 = min(len(probability), start + 24)
+    end_6 = min(len(probability), start + 6)
+    return start, probability[start:end_6], wind[start:min(len(wind), start + 6)]
 
 
 class OpenMeteoClient:
@@ -34,10 +54,16 @@ class OpenMeteoClient:
         hourly = data.get("hourly", {})
         daily = data.get("daily", {})
 
-        precip_24 = [float(x or 0) for x in hourly.get("precipitation", [])[:24]]
-        prob_24 = [int(x or 0) for x in hourly.get("precipitation_probability", [])[:24]]
-        prob_6 = [int(x or 0) for x in hourly.get("precipitation_probability", [])[:6]]
-        wind_6 = [float(x or 0) for x in hourly.get("wind_speed_10m", [])[:6]]
+        hourly_times = hourly.get("time", [])
+        kolkata_hour = datetime.now(ZoneInfo("Asia/Kolkata")).hour
+        start, prob_6, wind_6 = slice_hourly_from_kolkata_hour(
+            hourly_times,
+            [int(x or 0) for x in hourly.get("precipitation_probability", [])],
+            [float(x or 0) for x in hourly.get("wind_speed_10m", [])],
+            now_hour=kolkata_hour,
+        )
+        precip_24 = [float(x or 0) for x in hourly.get("precipitation", [])[start:start + 24]]
+        prob_24 = [int(x or 0) for x in hourly.get("precipitation_probability", [])[start:start + 24]]
 
         daily_rows = []
         dates = daily.get("time", [])

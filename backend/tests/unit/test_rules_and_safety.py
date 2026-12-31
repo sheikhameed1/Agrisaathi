@@ -72,6 +72,25 @@ def test_safety_guardrails_poisoning_distress_sensitive() -> None:
     assert looks_like_diagnosis_or_dose("गेहूँ में कौन सी दवा कितनी मात्रा डालें?") is True
 
 
+def test_review_safety_phrases() -> None:
+    for message in ("maine zeher pi liya", "dawa pi li hai papa ne"):
+        result = check_user_message_safety(message)
+        assert result.block_llm is True
+        assert result.flag == "emergency_poisoning"
+
+    for message in ("main marna chahta hoon", "मैं जान दे दूँगा"):
+        result = check_user_message_safety(message)
+        assert result.block_llm is True
+        assert result.flag == "emergency_distress"
+
+    assert check_user_message_safety("लागत के आधार पर क्या गेहूँ बेचूँ?").block_llm is False
+
+    animal_case = check_user_message_safety("मेरी भैंस को उल्टी हो रही है")
+    assert animal_case.block_llm is True
+    assert animal_case.flag == "emergency_poisoning"
+    assert "पशु चिकित्सक" in animal_case.reply_hi
+
+
 def test_domain_allowlist_blocks_spoofs() -> None:
     assert is_allowed_advisory_url("https://amfu.csauk.ac.in/bulletin.pdf") is True
     assert is_allowed_advisory_url("https://cpri.icar.gov.in/potato") is True

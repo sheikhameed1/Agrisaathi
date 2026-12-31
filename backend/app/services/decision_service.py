@@ -113,7 +113,7 @@ class DecisionService:
         commodity_name = crop_cfg["agmarknet_commodity"] if crop_cfg else plot["crop"]
 
         # Branch: Harvested plot -> Sell / Store / Wait / MSP card
-        if plot.get("is_harvested") or plot.get("quantity_q"):
+        if plot.get("is_harvested"):
             prices = await self.market_repo.list_latest_prices(
                 district=plot["district"], commodity=plot["crop"]
             )
@@ -194,6 +194,12 @@ class DecisionService:
                     min_acceptable_take_home_q=Decimal(str(plot["min_acceptable_price_q"]))
                     if plot.get("min_acceptable_price_q") is not None
                     else None,
+                    price_later_low_q=Decimal(str(plot["price_later_low_q"]))
+                    if plot.get("price_later_low_q") is not None else None,
+                    price_later_expected_q=Decimal(str(plot["price_later_expected_q"]))
+                    if plot.get("price_later_expected_q") is not None else None,
+                    price_later_high_q=Decimal(str(plot["price_later_high_q"]))
+                    if plot.get("price_later_high_q") is not None else None,
                     cash_needed=Decimal(str(cash_needed)) if cash_needed else None,
                     cash_by=cash_by,
                     msp_price_q=Decimal(str(msp_row["price_per_q"])) if msp_row else None,

@@ -25,6 +25,7 @@ ORDER BY min_day;
 SELECT id, farmer_id, name, district, lat, lon, crop, variety, sowing_date,
        area_ha, local_area_unit, local_area_value, bigha_to_ha, quantity_q,
        irrigation_type, storage_access, min_acceptable_price_q,
+       price_later_low_q, price_later_expected_q, price_later_high_q,
        cash_needed, cash_by, is_harvested, is_selected, created_at, updated_at
 FROM plots
 WHERE farmer_id = %(farmer_id)s
@@ -34,6 +35,7 @@ ORDER BY is_selected DESC, created_at ASC;
 SELECT id, farmer_id, name, district, lat, lon, crop, variety, sowing_date,
        area_ha, local_area_unit, local_area_value, bigha_to_ha, quantity_q,
        irrigation_type, storage_access, min_acceptable_price_q,
+       price_later_low_q, price_later_expected_q, price_later_high_q,
        cash_needed, cash_by, is_harvested, is_selected, created_at, updated_at
 FROM plots
 WHERE id = %(plot_id)s AND farmer_id = %(farmer_id)s;
@@ -42,6 +44,7 @@ WHERE id = %(plot_id)s AND farmer_id = %(farmer_id)s;
 SELECT id, farmer_id, name, district, lat, lon, crop, variety, sowing_date,
        area_ha, local_area_unit, local_area_value, bigha_to_ha, quantity_q,
        irrigation_type, storage_access, min_acceptable_price_q,
+       price_later_low_q, price_later_expected_q, price_later_high_q,
        cash_needed, cash_by, is_harvested, is_selected, created_at, updated_at
 FROM plots
 WHERE farmer_id = %(farmer_id)s AND is_selected = true
@@ -59,6 +62,7 @@ WHERE id = %(plot_id)s AND farmer_id = %(farmer_id)s
 RETURNING id, farmer_id, name, district, lat, lon, crop, variety, sowing_date,
           area_ha, local_area_unit, local_area_value, bigha_to_ha, quantity_q,
           irrigation_type, storage_access, min_acceptable_price_q,
+          price_later_low_q, price_later_expected_q, price_later_high_q,
           cash_needed, cash_by, is_harvested, is_selected, created_at, updated_at;
 
 -- name: create_plot
@@ -66,16 +70,19 @@ INSERT INTO plots (
     farmer_id, name, district, lat, lon, crop, variety, sowing_date,
     area_ha, local_area_unit, local_area_value, bigha_to_ha, quantity_q,
     irrigation_type, storage_access, min_acceptable_price_q,
+    price_later_low_q, price_later_expected_q, price_later_high_q,
     cash_needed, cash_by, is_harvested, is_selected
 ) VALUES (
     %(farmer_id)s, %(name)s, %(district)s, %(lat)s, %(lon)s, %(crop)s, %(variety)s, %(sowing_date)s,
     %(area_ha)s, %(local_area_unit)s, %(local_area_value)s, %(bigha_to_ha)s, %(quantity_q)s,
     %(irrigation_type)s, %(storage_access)s, %(min_acceptable_price_q)s,
+    %(price_later_low_q)s, %(price_later_expected_q)s, %(price_later_high_q)s,
     %(cash_needed)s, %(cash_by)s, %(is_harvested)s, %(is_selected)s
 )
 RETURNING id, farmer_id, name, district, lat, lon, crop, variety, sowing_date,
           area_ha, local_area_unit, local_area_value, bigha_to_ha, quantity_q,
           irrigation_type, storage_access, min_acceptable_price_q,
+          price_later_low_q, price_later_expected_q, price_later_high_q,
           cash_needed, cash_by, is_harvested, is_selected, created_at, updated_at;
 
 -- name: update_plot
@@ -95,6 +102,9 @@ SET name = %(name)s,
     irrigation_type = %(irrigation_type)s,
     storage_access = %(storage_access)s,
     min_acceptable_price_q = %(min_acceptable_price_q)s,
+    price_later_low_q = %(price_later_low_q)s,
+    price_later_expected_q = %(price_later_expected_q)s,
+    price_later_high_q = %(price_later_high_q)s,
     cash_needed = %(cash_needed)s,
     cash_by = %(cash_by)s,
     is_harvested = %(is_harvested)s,

@@ -36,6 +36,9 @@ export interface Plot {
   irrigation_type?: string | null;
   storage_access?: string | null;
   min_acceptable_price_q?: string | number | null;
+  price_later_low_q?: string | number | null;
+  price_later_expected_q?: string | number | null;
+  price_later_high_q?: string | number | null;
   cash_needed?: string | number | null;
   cash_by?: string | null;
   is_harvested: boolean;

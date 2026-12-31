@@ -9,7 +9,7 @@ from app.api.deps import CurrentSession, build_auth_service, require_csrf
 from app.core.config import Settings, get_settings
 from app.db.pool import get_db_conn
 from app.repositories.auth_repo import AuthRepository
-from app.repositories.domain_repos import ConstraintRepository, DecisionRepository, OutcomeRepository
+from app.repositories.domain_repos import ChatRepository, ConstraintRepository, DecisionRepository, OutcomeRepository
 from app.schemas.auth import ChangePinRequest, DeleteDataRequest, FarmerProfile, UpdatePreferencesRequest
 from app.schemas.common import OkResponse
 
@@ -61,6 +61,7 @@ async def export_data(
         DecisionRepository(conn),
         ConstraintRepository(conn),
         OutcomeRepository(conn),
+        ChatRepository(conn),
     )
 
 

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Droplets, RefreshCw, Wind } from "lucide-react";
 import { api } from "../api/endpoints";
@@ -9,9 +9,10 @@ import { t } from "../i18n/strings";
 
 export const WeatherPage: React.FC = () => {
   const { language, selectedPlot } = useApp();
+  const [refresh, setRefresh] = useState(false);
   const wxQuery = useQuery({
-    queryKey: ["weather", selectedPlot?.id],
-    queryFn: () => api.getWeather(selectedPlot?.id),
+    queryKey: ["weather", selectedPlot?.id, refresh],
+    queryFn: () => api.getWeather(selectedPlot?.id, refresh),
   });
 
   return (
@@ -20,7 +21,10 @@ export const WeatherPage: React.FC = () => {
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold text-soil-900">{t(language, "weatherTile")}</h1>
           <button
-            onClick={() => void wxQuery.refetch()}
+            onClick={() => {
+              setRefresh(true);
+              void wxQuery.refetch();
+            }}
             className="flex items-center gap-1 rounded-xl border border-soil-800/20 bg-white px-3 py-2 text-xs font-semibold"
           >
             <RefreshCw className="h-3.5 w-3.5" />

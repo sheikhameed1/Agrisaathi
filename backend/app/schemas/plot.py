@@ -36,6 +36,9 @@ class PlotCreateRequest(BaseModel):
     irrigation_type: IrrigationType | None = None
     storage_access: StorageAccessType | None = None
     min_acceptable_price_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    price_later_low_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    price_later_expected_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    price_later_high_q: Decimal | None = Field(default=None, ge=0, le=100000)
     cash_needed: Decimal | None = Field(default=None, ge=0, le=10000000)
     cash_by: date | None = None
     is_harvested: bool = False
@@ -56,6 +59,9 @@ class PlotUpdateRequest(BaseModel):
     irrigation_type: IrrigationType | None = None
     storage_access: StorageAccessType | None = None
     min_acceptable_price_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    price_later_low_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    price_later_expected_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    price_later_high_q: Decimal | None = Field(default=None, ge=0, le=100000)
     cash_needed: Decimal | None = Field(default=None, ge=0, le=10000000)
     cash_by: date | None = None
     is_harvested: bool | None = None
@@ -79,6 +85,9 @@ class PlotResponse(BaseModel):
     irrigation_type: IrrigationType | None = None
     storage_access: StorageAccessType | None = None
     min_acceptable_price_q: Decimal | None = None
+    price_later_low_q: Decimal | None = None
+    price_later_expected_q: Decimal | None = None
+    price_later_high_q: Decimal | None = None
     cash_needed: Decimal | None = None
     cash_by: date | None = None
     is_harvested: bool

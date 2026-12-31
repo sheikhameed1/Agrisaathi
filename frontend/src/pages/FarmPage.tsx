@@ -6,7 +6,7 @@ import { Badge, EmptyState, ErrorBanner, LoadingState } from "../components/comm
 import { AppShell } from "../components/layout/AppShell";
 import { useApp } from "../context/AppContext";
 import { cropLabel, t } from "../i18n/strings";
-import type { CropType } from "../types/api";
+import type { CropType, Plot } from "../types/api";
 
 export const FarmPage: React.FC = () => {
   const { language, plots, refreshPlots, selectPlot } = useApp();
@@ -14,8 +14,12 @@ export const FarmPage: React.FC = () => {
 
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState("");
-  const [crop, setCrop] = useState<CropType>("wheat");
-  const [areaVal, setAreaVal] = useState("2");
+  const [crop, setCrop] = useState<CropType | "">("");
+  const [areaVal, setAreaVal] = useState("");
+  const [areaUnit, setAreaUnit] = useState<"bigha" | "acre" | "hectare" | "">("");
+  const [bighaFactor, setBighaFactor] = useState("");
+  const [editing, setEditing] = useState<Plot | null>(null);
+  const [editValues, setEditValues] = useState<Record<string, string | boolean>>({});
   const [qty, setQty] = useState("");
   const [harvested, setHarvested] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -29,13 +33,17 @@ export const FarmPage: React.FC = () => {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr(null);
+    if (!crop || !areaVal || !areaUnit) {
+      setErr(language === "hi" ? "फसल और खेत का बिघा/एकड़ का प्रकार चुनें।" : "Choose a crop and area unit.");
+      return;
+    }
     try {
       await api.createPlot({
         name: name.trim(),
         crop,
         area_value: Number(areaVal),
-        area_unit: "bigha",
-        bigha_to_ha: 0.253,
+        area_unit: areaUnit,
+        bigha_to_ha: areaUnit === "bigha" ? Number(bighaFactor || "0.253") : undefined,
         quantity_q: qty ? Number(qty) : null,
         is_harvested: harvested,
       });
@@ -58,6 +66,60 @@ export const FarmPage: React.FC = () => {
       void queryClient.invalidateQueries({ queryKey: ["constraints"] });
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : "Nothing to undo.");
+    }
+  };
+
+  const startEdit = (plot: Plot) => {
+    setEditing(plot);
+    setEditValues({
+      crop: plot.crop,
+      district: plot.district,
+      quantity_q: plot.quantity_q ? String(plot.quantity_q) : "",
+      min_acceptable_price_q: plot.min_acceptable_price_q ? String(plot.min_acceptable_price_q) : "",
+      cash_needed: plot.cash_needed ? String(plot.cash_needed) : "",
+      storage_access: plot.storage_access || "unknown",
+      is_harvested: plot.is_harvested,
+      price_later_low_q: plot.price_later_low_q ? String(plot.price_later_low_q) : "",
+      price_later_expected_q: plot.price_later_expected_q ? String(plot.price_later_expected_q) : "",
+      price_later_high_q: plot.price_later_high_q ? String(plot.price_later_high_q) : "",
+    });
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const numericKeys = [
+      "quantity_q",
+      "min_acceptable_price_q",
+      "cash_needed",
+      "price_later_low_q",
+      "price_later_expected_q",
+      "price_later_high_q",
+    ] as const;
+    const payload: Record<string, unknown> = {
+      crop: editValues.crop,
+      district: editValues.district,
+      storage_access: editValues.storage_access,
+      is_harvested: editValues.is_harvested,
+    };
+    for (const key of numericKeys) {
+      const value = String(editValues[key] ?? "");
+      if (value !== "") {
+        const number = Number(value);
+        if (!Number.isFinite(number) || number < 0) {
+          setErr(language === "hi" ? "नकारात्मक संख्या स्वीकार नहीं है।" : "Negative numbers are not allowed.");
+          return;
+        }
+        payload[key] = number;
+      }
+    }
+    try {
+      await api.updatePlot(editing.id, payload);
+      await refreshPlots();
+      setEditing(null);
+      setMsg(language === "hi" ? "खेत अपडेट हो गया।" : "Plot updated.");
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : "Could not update plot.");
     }
   };
 
@@ -101,6 +163,7 @@ export const FarmPage: React.FC = () => {
               onChange={(e) => setCrop(e.target.value as CropType)}
               className="rounded-xl border border-soil-800/20 bg-white px-3 py-2.5 text-sm"
             >
+              <option value="">फसल चुनें / Choose crop</option>
               <option value="potato">{cropLabel(language, "potato")}</option>
               <option value="wheat">{cropLabel(language, "wheat")}</option>
               <option value="paddy">{cropLabel(language, "paddy")}</option>
@@ -111,9 +174,31 @@ export const FarmPage: React.FC = () => {
               min="0.1"
               value={areaVal}
               onChange={(e) => setAreaVal(e.target.value)}
-              placeholder={language === "hi" ? "बीघा" : "Area (bigha)"}
+              placeholder={language === "hi" ? "क्षेत्र" : "Area"}
               className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
             />
+            <select
+              value={areaUnit}
+              onChange={(e) => setAreaUnit(e.target.value as "bigha" | "acre" | "hectare")}
+              className="rounded-xl border border-soil-800/20 bg-white px-3 py-2.5 text-sm"
+            >
+              <option value="">बीघा/एकड़ चुनें / Choose unit</option>
+              <option value="bigha">बिघा / Bigha</option>
+              <option value="acre">एकड़ / Acre</option>
+              <option value="hectare">हेक्टेयर / Hectare</option>
+            </select>
+            {areaUnit === "bigha" && (
+              <input
+                type="number"
+                step="0.001"
+                min="0.05"
+                max="1"
+                value={bighaFactor}
+                onChange={(e) => setBighaFactor(e.target.value)}
+                placeholder="स्थानीय बीघा का हेक्टेयर मान / Local bigha factor"
+                className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
+              />
+            )}
             <input
               type="number"
               step="0.5"
@@ -129,6 +214,74 @@ export const FarmPage: React.FC = () => {
             <button type="submit" className="rounded-xl bg-leaf-600 py-2.5 text-sm font-bold text-white">
               {t(language, "confirm")}
             </button>
+          </form>
+        )}
+
+        {editing && (
+          <form onSubmit={(e) => void saveEdit(e)} className="grid gap-3 rounded-2xl border border-leaf-600/20 bg-white p-4 sm:grid-cols-2">
+            <h2 className="col-span-full font-bold text-soil-900">
+              {language === "hi" ? "खेत संपादित करें" : "Edit plot"}
+            </h2>
+            <select
+              value={String(editValues.crop)}
+              onChange={(e) => setEditValues((v) => ({ ...v, crop: e.target.value }))}
+              className="rounded-xl border border-soil-800/20 bg-white px-3 py-2.5 text-sm"
+            >
+              <option value="potato">{cropLabel(language, "potato")}</option>
+              <option value="wheat">{cropLabel(language, "wheat")}</option>
+              <option value="paddy">{cropLabel(language, "paddy")}</option>
+            </select>
+            <input
+              value={String(editValues.district)}
+              onChange={(e) => setEditValues((v) => ({ ...v, district: e.target.value }))}
+              placeholder={language === "hi" ? "जिला" : "District"}
+              className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
+            />
+            {([
+              ["quantity_q", language === "hi" ? "पैदावार (क्विंटल)" : "Quantity (q)"],
+              ["min_acceptable_price_q", language === "hi" ? "न्यूनतम भाव (₹/q)" : "Minimum price (Rs/q)"],
+              ["cash_needed", language === "hi" ? "तुरंत नकद (₹)" : "Cash needed (Rs)"],
+              ["price_later_low_q", language === "hi" ? "बाद में कम भाव" : "Later low price"],
+              ["price_later_expected_q", language === "hi" ? "बाद में संभावित भाव" : "Later expected price"],
+              ["price_later_high_q", language === "hi" ? "बाद में ऊँचा भाव" : "Later high price"],
+            ] as const).map(([key, label]) => (
+              <input
+                key={key}
+                type="number"
+                min="0"
+                value={String(editValues[key] ?? "")}
+                onChange={(e) => setEditValues((v) => ({ ...v, [key]: e.target.value }))}
+                placeholder={label}
+                className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
+              />
+            ))}
+            <select
+              value={String(editValues.storage_access)}
+              onChange={(e) => setEditValues((v) => ({ ...v, storage_access: e.target.value }))}
+              className="rounded-xl border border-soil-800/20 bg-white px-3 py-2.5 text-sm"
+            >
+              <option value="unknown">{language === "hi" ? "स्टोरेज पता नहीं" : "Storage unknown"}</option>
+              <option value="none">{language === "hi" ? "स्टोरेज नहीं" : "No storage"}</option>
+              <option value="home">{language === "hi" ? "घर में" : "Home storage"}</option>
+              <option value="private_cold_storage">{language === "hi" ? "निजी कोल्ड स्टोरेज" : "Private cold storage"}</option>
+              <option value="cooperative_cold_storage">{language === "hi" ? "सहकारी कोल्ड स्टोरेज" : "Cooperative cold storage"}</option>
+            </select>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <input
+                type="checkbox"
+                checked={Boolean(editValues.is_harvested)}
+                onChange={(e) => setEditValues((v) => ({ ...v, is_harvested: e.target.checked }))}
+              />
+              {language === "hi" ? "फसल कट चुकी है" : "Crop harvested"}
+            </label>
+            <div className="col-span-full flex gap-2">
+              <button type="submit" className="rounded-xl bg-leaf-600 px-4 py-2 text-sm font-bold text-white">
+                {t(language, "confirm")}
+              </button>
+              <button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-soil-800/20 px-4 py-2 text-sm">
+                {t(language, "cancel")}
+              </button>
+            </div>
           </form>
         )}
 
@@ -167,7 +320,19 @@ export const FarmPage: React.FC = () => {
                     </button>
                   )}
                   <button
+                    onClick={() => startEdit(p)}
+                    className="rounded-xl border border-leaf-600/30 px-3 py-1.5 text-xs font-semibold text-leaf-700"
+                  >
+                    {language === "hi" ? "संपादित करें" : "Edit"}
+                  </button>
+                  <button
                     onClick={async () => {
+                      const confirmed = window.confirm(
+                        language === "hi"
+                          ? "क्या यह खेत हटाना है?"
+                          : "Delete this plot?"
+                      );
+                      if (!confirmed) return;
                       await api.deletePlot(p.id);
                       await refreshPlots();
                     }}

@@ -9,6 +9,7 @@ Security invariants:
 
 import logging
 import time
+from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -77,6 +78,7 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
             "properties": {
                 "crop": {"type": "STRING", "description": "potato, wheat, or paddy"},
                 "quantity_q": {"type": "NUMBER"},
+                "sowing_date": {"type": "STRING", "description": "YYYY-MM-DD"},
                 "price_now_q": {"type": "NUMBER"},
                 "min_acceptable_take_home_q": {"type": "NUMBER"},
                 "storage_rent_q": {"type": "NUMBER"},
@@ -177,6 +179,9 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
                 "cash_needed": {"type": "NUMBER"},
                 "cash_by": {"type": "STRING"},
                 "is_harvested": {"type": "BOOLEAN"},
+                "price_later_low_q": {"type": "NUMBER"},
+                "price_later_expected_q": {"type": "NUMBER"},
+                "price_later_high_q": {"type": "NUMBER"},
             },
             "required": ["plot_id"],
         },
@@ -234,7 +239,12 @@ class ToolDispatcher:
         status = "ok"
         error_text: str | None = None
         try:
-            result = await self._dispatch(name, args)
+            conn = getattr(self.chat_repo, "conn", None)
+            if conn is not None:
+                async with conn.transaction():
+                    result = await self._dispatch(name, args)
+            else:
+                result = await self._dispatch(name, args)
             return result
         except Exception as exc:
             status = "error"
@@ -351,6 +361,18 @@ class ToolDispatcher:
 
         # --- Mutation tools: ONLY prepare pending_actions ---
         if name == "record_constraint":
+            allowed_types = {"cash_needed", "equipment_unavailable", "storage_unavailable", "labour_unavailable", "other"}
+            if args.get("type") not in allowed_types:
+                return {"error": "Unknown constraint type."}
+            if args.get("amount") is not None and Decimal(str(args["amount"])) < 0:
+                return {"error": "Negative amounts are not allowed."}
+            if args.get("expires_on"):
+                try:
+                    expires_on = date.fromisoformat(str(args["expires_on"]))
+                except ValueError:
+                    return {"error": "Invalid expiry date."}
+                if expires_on < date.today():
+                    return {"error": "Expiry date cannot be in the past."}
             detail: dict[str, Any] = {"note": str(args.get("note", ""))}
             if args.get("amount") is not None:
                 detail["amount"] = args["amount"]
@@ -371,6 +393,12 @@ class ToolDispatcher:
             return {"status": "pending_confirmation", "pending_action_id": str(pa["id"]), "note": "Ask the farmer to tap Confirm."}
 
         if name == "set_reminder":
+            try:
+                due_on = date.fromisoformat(str(args["due_on"]))
+            except (KeyError, ValueError):
+                return {"error": "Invalid reminder date."}
+            if due_on < date.today():
+                return {"error": "Reminder date cannot be in the past."}
             payload = {"title": str(args["title"])[:160], "due_on": str(args["due_on"])}
             pa = await self.action_svc.prepare(
                 farmer_id=self.farmer_id,
@@ -383,12 +411,31 @@ class ToolDispatcher:
             return {"status": "pending_confirmation", "pending_action_id": str(pa["id"])}
 
         if name == "update_plot":
+            try:
+                pid = UUID(str(args["plot_id"]))
+            except (KeyError, ValueError, TypeError):
+                return {"error": "Invalid plot ID."}
+            existing = await self.plot_repo.get_plot(self.farmer_id, pid)
+            if not existing:
+                return {"error": "Plot not found for this farmer."}
+            for key in (
+                "quantity_q", "min_acceptable_price_q", "cash_needed",
+                "price_later_low_q", "price_later_expected_q", "price_later_high_q",
+            ):
+                if args.get(key) is not None and Decimal(str(args[key])) < 0:
+                    return {"error": "Negative numbers are not allowed."}
+            for key in ("cash_by", "sowing_date"):
+                if args.get(key):
+                    try:
+                        date.fromisoformat(str(args[key]))
+                    except ValueError:
+                        return {"error": f"Invalid date for {key}."}
             pa = await self.action_svc.prepare(
                 farmer_id=self.farmer_id,
                 action_type="update_plot",
                 payload=args,
-                summary_hi="खेत की जानकारी अपडेट करें (कृपया पुष्टि करें)",
-                summary_en="Update plot details (please confirm)",
+                summary_hi="पुराने और नए खेत विवरण की पुष्टि करें",
+                summary_en="Confirm old vs new plot details",
             )
             self.pending_actions.append(pa)
             return {"status": "pending_confirmation", "pending_action_id": str(pa["id"])}

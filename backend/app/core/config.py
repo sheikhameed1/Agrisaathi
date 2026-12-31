@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     # Rate limits
     rate_limit_auth_per_minute: int = Field(default=10, ge=1)
     rate_limit_chat_per_minute: int = Field(default=20, ge=1)
+    trusted_proxy_cidrs: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
     # AI Layer (Gemini default; swappable via provider interface)
     gemini_api_key: str = ""

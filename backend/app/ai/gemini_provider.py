@@ -11,6 +11,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
+from fastapi.encoders import jsonable_encoder
 
 from google import genai
 from google.genai import types
@@ -49,7 +50,10 @@ class GeminiProvider:
 
     def make_tool_response_content(self, responses: list[tuple[str, dict[str, Any]]]) -> types.Content:
         parts = [
-            types.Part.from_function_response(name=name, response={"result": payload})
+            types.Part.from_function_response(
+                name=name,
+                response={"result": jsonable_encoder(payload)},
+            )
             for name, payload in responses
         ]
         return types.Content(role="user", parts=parts)
@@ -111,35 +115,13 @@ class GeminiProvider:
         contents: list[Any],
         config: types.GenerateContentConfig,
     ) -> AsyncIterator[Any]:
-        """Bridge Gemini's synchronous response iterator into the async event loop."""
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[Any | Exception | None] = asyncio.Queue()
-
-        def _worker() -> None:
-            try:
-                stream = self.client.models.generate_content_stream(
-                    model=self.settings.gemini_model,
-                    contents=contents,
-                    config=config,
-                )
-                for chunk in stream:
-                    loop.call_soon_threadsafe(queue.put_nowait, chunk)
-            except Exception as exc:
-                loop.call_soon_threadsafe(queue.put_nowait, exc)
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, None)
-
-        thread_task = asyncio.create_task(asyncio.to_thread(_worker))
-        try:
-            while True:
-                item = await queue.get()
-                if item is None:
-                    break
-                if isinstance(item, Exception):
-                    raise item
-                yield item
-        finally:
-            await thread_task
+        stream = await self.client.aio.models.generate_content_stream(
+            model=self.settings.gemini_model,
+            contents=contents,
+            config=config,
+        )
+        async for chunk in stream:
+            yield chunk
 
     async def stream_generate_with_tools(
         self,

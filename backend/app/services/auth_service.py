@@ -15,7 +15,7 @@ from app.core.security import (
     verify_pin,
 )
 from app.repositories.auth_repo import AuthRepository
-from app.repositories.domain_repos import ConstraintRepository, DecisionRepository, OutcomeRepository
+from app.repositories.domain_repos import ChatRepository, ConstraintRepository, DecisionRepository, OutcomeRepository
 from app.repositories.plot_repo import PlotRepository
 from app.schemas.auth import FarmerProfile, RegisterRequest
 from app.services.unit_converter import convert_to_hectares
@@ -64,6 +64,9 @@ class AuthService:
                     "irrigation_type": "unknown",
                     "storage_access": "unknown",
                     "min_acceptable_price_q": None,
+                    "price_later_low_q": None,
+                    "price_later_expected_q": None,
+                    "price_later_high_q": None,
                     "cash_needed": None,
                     "cash_by": None,
                     "is_harvested": False,
@@ -87,6 +90,12 @@ class AuthService:
             mins = max(1, int((locked_until - now).total_seconds() // 60) + 1)
             raise ForbiddenError(f"Account temporarily locked after failed attempts. Try again in {mins} min.")
 
+        if locked_until and locked_until <= now and int(row.get("failed_attempts", 0)) > 0:
+            await self.auth_repo.reset_failed_login(row["id"])
+            await self.auth_repo.conn.commit()
+            row["failed_attempts"] = 0
+            row["locked_until"] = None
+
         if not verify_pin(row["pin_hash"], pin):
             attempts = int(row.get("failed_attempts", 0)) + 1
             new_lock = (
@@ -99,6 +108,7 @@ class AuthService:
                 failed_attempts=attempts,
                 locked_until=new_lock,
             )
+            await self.auth_repo.conn.commit()
             raise UnauthorizedError("Invalid phone number or PIN.")
 
         if row.get("failed_attempts", 0) > 0 or locked_until is not None:
@@ -140,6 +150,7 @@ class AuthService:
         decision_repo: DecisionRepository,
         constraint_repo: ConstraintRepository,
         outcome_repo: OutcomeRepository,
+        chat_repo: ChatRepository,
     ) -> dict[str, Any]:
         farmer = await self.auth_repo.get_farmer_by_id(farmer_id)
         plots = await self.plot_repo.list_plots(farmer_id)
@@ -147,6 +158,7 @@ class AuthService:
         constraints = await constraint_repo.list_active(farmer_id)
         outcomes = await outcome_repo.list(farmer_id, limit=200)
         reminders = await decision_repo.list_reminders(farmer_id)
+        chat_history = await chat_repo.list_recent(farmer_id, limit=500)
         return {
             "farmer": farmer,
             "plots": plots,
@@ -154,6 +166,7 @@ class AuthService:
             "constraints": constraints,
             "outcomes": outcomes,
             "reminders": reminders,
+            "chat_history": chat_history,
         }
 
     async def delete_account_data(self, farmer_id: UUID, current_pin: str) -> None:

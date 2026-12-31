@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Calculator, RefreshCw } from "lucide-react";
 import { api } from "../api/endpoints";
@@ -25,19 +25,46 @@ export const MarketPage: React.FC = () => {
   // Interactive calculator state (editable inputs with clear labels)
   const [crop, setCrop] = useState<CropType>(selectedPlot?.crop || "potato");
   const [qty, setQty] = useState(String(selectedPlot?.quantity_q || 100));
-  const [pNow, setPNow] = useState("860");
-  const [pLow, setPLow] = useState("860");
-  const [pExp, setPExp] = useState("1150");
-  const [pHigh, setPHigh] = useState("1350");
+  const [pNow, setPNow] = useState("");
+  const [pNowDate, setPNowDate] = useState("");
+  const [selectedMarket, setSelectedMarket] = useState("");
+  const [pLow, setPLow] = useState("");
+  const [pExp, setPExp] = useState("");
+  const [pHigh, setPHigh] = useState("");
   const [rent, setRent] = useState(crop === "potato" ? "260" : "45");
   const [loss, setLoss] = useState(crop === "potato" ? "5" : "2.5");
   const [minAcceptable, setMinAcceptable] = useState(
-    selectedPlot?.min_acceptable_price_q ? String(selectedPlot.min_acceptable_price_q) : "820"
+    selectedPlot?.min_acceptable_price_q ? String(selectedPlot.min_acceptable_price_q) : ""
   );
+  const [commission, setCommission] = useState("0");
+  const [msp, setMsp] = useState("");
   const [cashNeeded, setCashNeeded] = useState("");
   const [eligibleCold, setEligibleCold] = useState(crop === "potato");
   const [calcResult, setCalcResult] = useState<CalculatorResult | null>(null);
   const [calcErr, setCalcErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCrop(selectedPlot?.crop || "wheat");
+    setQty(selectedPlot?.quantity_q ? String(selectedPlot.quantity_q) : "");
+    setMinAcceptable(selectedPlot?.min_acceptable_price_q ? String(selectedPlot.min_acceptable_price_q) : "");
+    setPLow(selectedPlot?.price_later_low_q ? String(selectedPlot.price_later_low_q) : "");
+    setPExp(selectedPlot?.price_later_expected_q ? String(selectedPlot.price_later_expected_q) : "");
+    setPHigh(selectedPlot?.price_later_high_q ? String(selectedPlot.price_later_high_q) : "");
+    setPNow("");
+    setPNowDate("");
+    setSelectedMarket("");
+  }, [selectedPlot?.id]);
+
+  useEffect(() => {
+    const matching = pricesQuery.data?.find((price) =>
+      !commodityFilter || price.commodity.toLowerCase().includes(commodityFilter)
+    );
+    if (matching && !selectedMarket) {
+      setSelectedMarket(String(matching.id));
+      setPNow(String(matching.modal_price));
+      setPNowDate(matching.price_date);
+    }
+  }, [pricesQuery.data, commodityFilter, selectedMarket]);
 
   const runCalc = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,11 +74,14 @@ export const MarketPage: React.FC = () => {
         crop,
         quantity_q: Number(qty),
         price_now_q: Number(pNow),
-        price_later_low_q: Number(pLow) || Number(pNow),
-        price_later_expected_q: Number(pExp) || Number(pNow),
-        price_later_high_q: Number(pHigh) || Number(pNow),
+        price_later_low_q: pLow ? Number(pLow) : null,
+        price_later_expected_q: pExp ? Number(pExp) : null,
+        price_later_high_q: pHigh ? Number(pHigh) : null,
         storage_rent_q: Number(rent) || 0,
         loss_pct: Number(loss) || 0,
+        commission_pct: Number(commission) || 0,
+        msp_price_q: msp ? Number(msp) : null,
+        procurement_open: Boolean(msp),
         eligible_private_cold_storage: crop === "potato" && eligibleCold,
         min_acceptable_take_home_q: minAcceptable ? Number(minAcceptable) : null,
         cash_needed: cashNeeded ? Number(cashNeeded) : null,
@@ -169,7 +199,30 @@ export const MarketPage: React.FC = () => {
             </div>
             <div>
               <label className="text-xs font-semibold">{language === "hi" ? "आज का भाव (₹/q)" : "Price now (Rs/q)"}</label>
-              <input type="number" value={pNow} onChange={(e) => setPNow(e.target.value)} className="mt-1 w-full rounded-xl border border-soil-800/20 px-3 py-2 text-sm" />
+              <select
+                value={selectedMarket}
+                onChange={(e) => {
+                  const market = pricesQuery.data?.find((price) => String(price.id) === e.target.value);
+                  setSelectedMarket(e.target.value);
+                  if (market) {
+                    setPNow(String(market.modal_price));
+                    setPNowDate(market.price_date);
+                  }
+                }}
+                className="mt-1 w-full rounded-xl border border-soil-800/20 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">{language === "hi" ? "मंडी चुनें" : "Choose mandi"}</option>
+                {pricesQuery.data?.map((price) => (
+                  <option key={price.id} value={String(price.id)}>
+                    {price.market_name} - ₹{price.modal_price}
+                  </option>
+                ))}
+              </select>
+              {pNowDate && (
+                <p className="mt-1 text-[11px] font-semibold text-harvest-700">
+                  {language === "hi" ? "भाव की तारीख" : "Price date"}: {pNowDate}
+                </p>
+              )}
             </div>
             <div>
               <label className="text-xs font-semibold">{language === "hi" ? "बाद में कम भाव" : "Later: Low"}</label>
@@ -190,6 +243,14 @@ export const MarketPage: React.FC = () => {
             <div>
               <label className="text-xs font-semibold">{language === "hi" ? "नुकसान (%)" : "Loss (%)"}</label>
               <input type="number" step="0.5" value={loss} onChange={(e) => setLoss(e.target.value)} className="mt-1 w-full rounded-xl border border-soil-800/20 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="text-xs font-semibold">{language === "hi" ? "कमीशन (%)" : "Commission (%)"}</label>
+              <input type="number" step="0.1" value={commission} onChange={(e) => setCommission(e.target.value)} className="mt-1 w-full rounded-xl border border-soil-800/20 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="text-xs font-semibold">{language === "hi" ? "MSP (₹/q, वैकल्पिक)" : "MSP (Rs/q, optional)"}</label>
+              <input type="number" value={msp} onChange={(e) => setMsp(e.target.value)} className="mt-1 w-full rounded-xl border border-soil-800/20 px-3 py-2 text-sm" />
             </div>
             <div>
               <label className="text-xs font-semibold">{language === "hi" ? "न्यूनतम स्वीकार्य (₹/q)" : "Min acceptable (Rs/q)"}</label>

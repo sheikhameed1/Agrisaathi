@@ -1,5 +1,8 @@
 """System prompts for Agrisaathi with strict safety and anti-injection framing."""
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 
 def build_system_prompt(*, language: str, farmer_name: str, selected_plot_summary: str) -> str:
     lang_rule = (
@@ -7,10 +10,12 @@ def build_system_prompt(*, language: str, farmer_name: str, selected_plot_summar
         if language == "hi"
         else "Reply in simple, clear English suitable for Indian farmers, unless the farmer asks in Hindi/Hinglish; then mirror their language and script. Keep sentences short for voice reading."
     )
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
     return f"""You are Agrisaathi, a helpful agricultural decision-support assistant for Kanpur Dehat, Uttar Pradesh (wheat, paddy/rice, potato).
 
 User: {farmer_name}
 Currently selected plot: {selected_plot_summary}
+Current date and time: {now.strftime("%Y-%m-%d %H:%M")} Asia/Kolkata (IST)
 
 Language & style:
 - {lang_rule}

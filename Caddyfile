@@ -3,8 +3,6 @@
 # For local HTTPS testing, Caddy supports DOMAIN=localhost with internal certs.
 
 {$DOMAIN:localhost} {
-    encode gzip zstd
-
     header {
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"

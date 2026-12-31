@@ -26,8 +26,36 @@ import { useSpeech } from "../hooks/useSpeech";
 import { cropLabel, t } from "../i18n/strings";
 import type { ChatMessage, PendingAction } from "../types/api";
 
+const stripMarkdown = (text: string) =>
+  text.replace(/[*_`]/g, "").replace(/^[-•]\s+/gm, "");
+
+const renderMarkdown = (text: string) =>
+  text.split("\n").map((line, index) => {
+    if (/^[-•]\s/.test(line)) {
+      return (
+        <div key={index} className="flex gap-2">
+          <span>•</span>
+          <span>{line.replace(/^[-•]\s*/, "").replace(/\*\*([^*]+)\*\*/g, "$1")}</span>
+        </div>
+      );
+    }
+    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    return (
+      <span key={index}>
+        {parts.map((part, partIndex) =>
+          part.startsWith("**") && part.endsWith("**") ? (
+            <strong key={partIndex}>{part.slice(2, -2)}</strong>
+          ) : (
+            <span key={partIndex}>{part}</span>
+          )
+        )}
+        {index < text.split("\n").length - 1 ? <br /> : null}
+      </span>
+    );
+  });
+
 export const HomeChatPage: React.FC = () => {
-  const { farmer, language, speechSpeed, selectedPlot } = useApp();
+  const { farmer, language, speechSpeed, selectedPlot, refreshPlots } = useApp();
   const { listening, speaking, heardText, error: speechErr, speak, stopSpeaking, toggleListening } =
     useSpeech(language, speechSpeed);
   const queryClient = useQueryClient();
@@ -42,8 +70,16 @@ export const HomeChatPage: React.FC = () => {
   const [chatErr, setChatErr] = useState<string | null>(null);
   const sendingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => () => abortControllerRef.current?.abort(), []);
+
+  useEffect(() => {
+    const nearEnd =
+      window.innerHeight + window.scrollY >
+      document.body.scrollHeight - 200;
+    if (nearEnd) bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages]);
 
   const alertsQuery = useQuery({
     queryKey: ["followUps"],
@@ -85,6 +121,36 @@ export const HomeChatPage: React.FC = () => {
     let assistantText = "";
     let streamError: string | null = null;
     let navigateTo: string | null = null;
+    let pending = "";
+    let finished = false;
+    const append = (text: string) =>
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.id === assistantId
+            ? { ...message, content: message.content + text }
+            : message
+        )
+      );
+    const typing = new Promise<void>((resolve) => {
+      const tick = () => {
+        if (controller.signal.aborted) {
+          resolve();
+          return;
+        }
+        const words = pending.match(/\s*\S+\s*/g);
+        if (words) {
+          const part = words.slice(0, Math.ceil(words.length / 12)).join("");
+          pending = pending.slice(part.length);
+          append(part);
+        }
+        if (finished && !pending.trim()) {
+          resolve();
+          return;
+        }
+        window.setTimeout(tick, 35);
+      };
+      tick();
+    });
 
     try {
       await api.streamChat(
@@ -94,14 +160,8 @@ export const HomeChatPage: React.FC = () => {
             setStreamStatus(event.text);
           } else if (event.type === "token") {
             assistantText += event.text;
+            pending += event.text;
             setStreamStatus(null);
-            setMessages((prev) =>
-              prev.map((message) =>
-                message.id === assistantId
-                  ? { ...message, content: message.content + event.text }
-                  : message
-              )
-            );
           } else if (event.type === "card") {
             setMessages((prev) =>
               prev.map((message) =>
@@ -132,6 +192,8 @@ export const HomeChatPage: React.FC = () => {
         }
       );
 
+      finished = true;
+      await typing;
       if (streamError) throw new Error(streamError);
       if (assistantText) speak(assistantText);
       if (navigateTo) navigate(`/${navigateTo}`);
@@ -148,15 +210,22 @@ export const HomeChatPage: React.FC = () => {
       setSending(false);
       setStreamStatus(null);
       void queryClient.invalidateQueries({ queryKey: ["chatHistory", farmer?.id] });
+      void refreshPlots();
     }
   };
 
   const stopGeneration = () => abortControllerRef.current?.abort();
 
   const handleConfirmAction = async (id: string) => {
-    await api.confirmAction(id);
-    setPendingActions((prev) => prev.filter((action) => action.id !== id));
-    void queryClient.invalidateQueries({ queryKey: ["followUps"] });
+    try {
+      await api.confirmAction(id);
+      setPendingActions((prev) => prev.filter((action) => action.id !== id));
+      void queryClient.invalidateQueries({ queryKey: ["followUps"] });
+      void queryClient.invalidateQueries({ queryKey: ["chatHistory", farmer?.id] });
+      setChatErr(null);
+    } catch (error) {
+      setChatErr(error instanceof Error ? error.message : "Confirmation failed or expired.");
+    }
   };
 
   const handleCancelAction = async (id: string) => {
@@ -383,7 +452,9 @@ export const HomeChatPage: React.FC = () => {
                       }`}
                     >
                       <p className={`whitespace-pre-wrap ${isActiveAssistant && message.content ? "streaming-cursor" : ""}`}>
-                        {message.content || (isActiveAssistant ? streamStatus || thinkingLabel : "")}
+                        {message.content
+                          ? renderMarkdown(message.content)
+                          : (isActiveAssistant ? streamStatus || thinkingLabel : "")}
                       </p>
                       {isActiveAssistant && !message.content && !streamStatus && (
                         <span className="inline-flex gap-1 pt-1" aria-label={thinkingLabel}>
@@ -397,7 +468,7 @@ export const HomeChatPage: React.FC = () => {
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
                         <button
                           type="button"
-                          onClick={() => speak(message.content)}
+                          onClick={() => speak(stripMarkdown(message.content))}
                           className="inline-flex items-center gap-1 text-xs font-medium text-soil-800/60 hover:text-leaf-700"
                         >
                           <Volume2 className="h-3.5 w-3.5" />
@@ -457,6 +528,8 @@ export const HomeChatPage: React.FC = () => {
             ))}
           </div>
         )}
+
+        <div ref={bottomRef} />
 
         <form
           onSubmit={(event) => {

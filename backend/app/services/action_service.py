@@ -122,6 +122,9 @@ class PendingActionService:
                     "irrigation_type": payload.get("irrigation_type", "unknown"),
                     "storage_access": payload.get("storage_access", "unknown"),
                     "min_acceptable_price_q": Decimal(str(payload["min_acceptable_price_q"])) if payload.get("min_acceptable_price_q") is not None else None,
+                    "price_later_low_q": Decimal(str(payload["price_later_low_q"])) if payload.get("price_later_low_q") is not None else None,
+                    "price_later_expected_q": Decimal(str(payload["price_later_expected_q"])) if payload.get("price_later_expected_q") is not None else None,
+                    "price_later_high_q": Decimal(str(payload["price_later_high_q"])) if payload.get("price_later_high_q") is not None else None,
                     "cash_needed": Decimal(str(payload["cash_needed"])) if payload.get("cash_needed") is not None else None,
                     "cash_by": date.fromisoformat(payload["cash_by"]) if payload.get("cash_by") else None,
                     "is_harvested": bool(payload.get("is_harvested", False)),
@@ -137,7 +140,10 @@ class PendingActionService:
             for key in ("name", "variety", "irrigation_type", "storage_access", "is_harvested"):
                 if key in payload and payload[key] is not None:
                     updated[key] = payload[key]
-            for num_key in ("quantity_q", "min_acceptable_price_q", "cash_needed"):
+            for num_key in (
+                "quantity_q", "min_acceptable_price_q", "cash_needed",
+                "price_later_low_q", "price_later_expected_q", "price_later_high_q",
+            ):
                 if num_key in payload and payload[num_key] is not None:
                     updated[num_key] = Decimal(str(payload[num_key]))
             for date_key in ("sowing_date", "cash_by"):
