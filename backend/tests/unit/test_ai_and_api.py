@@ -1,0 +1,229 @@
+"""Tests for AI orchestrator, RAG chunking, tool safety invariants, CSRF, and route map."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.ai.base import LLMResult, ToolCallRequest
+from app.ai.orchestrator import ChatOrchestrator
+from app.ai.rag import chunk_text_by_words
+from app.ai.tools import TOOL_DECLARATIONS
+from app.core.config import Settings, get_settings
+from app.main import create_app
+
+
+def test_tool_declarations_exclude_sensitive_and_confirm_tools() -> None:
+    tool_names = {t["name"] for t in TOOL_DECLARATIONS}
+    forbidden = {"change_pin", "delete_data", "delete_account", "logout", "confirm_action", "cancel_action"}
+    assert tool_names.isdisjoint(forbidden)
+    # Farmer ID must never be an LLM tool argument
+    for decl in TOOL_DECLARATIONS:
+        props = (decl.get("parameters") or {}).get("properties") or {}
+        assert "farmer_id" not in props, f"{decl['name']} must not accept farmer_id from model"
+
+
+def test_rag_chunking_with_overlap() -> None:
+    words = [f"word{i}" for i in range(1100)]
+    chunks = chunk_text_by_words(" ".join(words), chunk_words=500, overlap_words=75)
+    assert len(chunks) == 3
+    assert len(chunks[0].split()) == 500
+    # Overlap check: word425 should appear in both chunk 0 and chunk 1
+    assert "word425" in chunks[0]
+    assert "word425" in chunks[1]
+
+
+async def test_orchestrator_preserves_raw_content_and_loops_tools() -> None:
+    farmer = {"id": uuid4(), "name": "Test Farmer", "language": "hi"}
+    raw_turn_1 = SimpleNamespace(role="model", parts=["thought-sig-token"])
+
+    mock_llm = SimpleNamespace(
+        make_user_content=lambda text: {"role": "user", "text": text},
+        make_tool_response_content=lambda resps: {"role": "tool", "responses": resps},
+        generate_with_tools=AsyncMock(
+            side_effect=[
+                LLMResult(
+                    text="",
+                    tool_calls=[ToolCallRequest(name="get_market_prices", args={"commodity": "potato"})],
+                    raw_content=raw_turn_1,
+                ),
+                LLMResult(text="आलू का ताज़ा भाव ₹890 प्रति क्विंटल है।", tool_calls=[], raw_content=None),
+            ]
+        ),
+    )
+
+    chat_repo = SimpleNamespace(insert_message=AsyncMock())
+    plot_repo = SimpleNamespace(get_selected_plot=AsyncMock(return_value=None), get_plot=AsyncMock(return_value=None))
+    decision_svc = SimpleNamespace(generate_card=AsyncMock())
+    dispatcher = SimpleNamespace(
+        execute=AsyncMock(return_value={"prices": [{"modal_price": 890}]}),
+        generated_card=None,
+        pending_actions=[],
+        navigate_to=None,
+        sources=[{"name": "Jhinjhak", "date": "2026-12-30"}],
+    )
+
+    orch = ChatOrchestrator(
+        llm=mock_llm,
+        settings=Settings(ai_max_tool_rounds=5),
+        plot_repo=plot_repo,
+        chat_repo=chat_repo,
+        decision_svc=decision_svc,
+    )
+    out = await orch.handle_message(
+        farmer=farmer, message="आलू का भाव क्या है?", language="hi", plot_id=None, dispatcher=dispatcher
+    )
+    assert "₹890" in out["reply"]
+    assert out["used_fallback"] is False
+    assert mock_llm.generate_with_tools.await_count == 2
+    # Confirm raw_content from turn 1 was passed back verbatim on turn 2
+    second_call_contents = mock_llm.generate_with_tools.await_args_list[1].kwargs["contents"]
+    assert raw_turn_1 in second_call_contents
+
+
+async def test_orchestrator_emergency_blocks_llm() -> None:
+    mock_llm = SimpleNamespace(generate_with_tools=AsyncMock())
+    chat_repo = SimpleNamespace(insert_message=AsyncMock())
+    orch = ChatOrchestrator(
+        llm=mock_llm,
+        settings=Settings(),
+        plot_repo=SimpleNamespace(),
+        chat_repo=chat_repo,
+        decision_svc=SimpleNamespace(),
+    )
+    out = await orch.handle_message(
+        farmer={"id": uuid4(), "name": "Test", "language": "hi"},
+        message="कीटनाशक पी लिया है",
+        language="hi",
+        plot_id=None,
+        dispatcher=SimpleNamespace(),
+    )
+    assert out["safety_flag"] == "emergency_poisoning"
+    assert "108" in out["reply"]
+    mock_llm.generate_with_tools.assert_not_awaited()
+
+
+async def test_orchestrator_fallback_when_gemini_fails() -> None:
+    mock_llm = SimpleNamespace(
+        make_user_content=lambda text: text,
+        generate_with_tools=AsyncMock(side_effect=RuntimeError("API timeout")),
+    )
+    fake_card = {"id": str(uuid4()), "action": "sell_now", "sources": [{"name": "DB", "date": "2026-12-30"}]}
+    orch = ChatOrchestrator(
+        llm=mock_llm,
+        settings=Settings(),
+        plot_repo=SimpleNamespace(get_selected_plot=AsyncMock(return_value=None)),
+        chat_repo=SimpleNamespace(insert_message=AsyncMock()),
+        decision_svc=SimpleNamespace(generate_card=AsyncMock(return_value=fake_card)),
+    )
+    out = await orch.handle_message(
+        farmer={"id": uuid4(), "name": "Test", "language": "en"},
+        message="Should I sell my potato?",
+        language="en",
+        plot_id=None,
+        dispatcher=SimpleNamespace(),
+    )
+    assert out["used_fallback"] is True
+    assert out["card"] == fake_card
+
+
+async def test_orchestrator_stream_emits_status_tokens_meta_done() -> None:
+    farmer = {"id": uuid4(), "name": "Test Farmer", "language": "hi"}
+    raw_turn_1 = SimpleNamespace(role="model", parts=["sig"])
+
+    async def _fake_stream(**_kwargs):
+        yield "आलू "
+        yield "₹890/क्विंटल "
+        yield "है।"
+
+    mock_llm = SimpleNamespace(
+        make_user_content=lambda text: {"role": "user", "text": text},
+        make_model_content=lambda text: {"role": "model", "text": text},
+        make_tool_response_content=lambda resps: {"role": "tool", "responses": resps},
+        stream_generate=_fake_stream,
+        generate_with_tools=AsyncMock(
+            side_effect=[
+                LLMResult(
+                    text="",
+                    tool_calls=[ToolCallRequest(name="get_market_prices", args={"commodity": "potato"})],
+                    raw_content=raw_turn_1,
+                ),
+                LLMResult(text="", tool_calls=[], raw_content=None),
+            ]
+        ),
+    )
+
+    orch = ChatOrchestrator(
+        llm=mock_llm,
+        settings=Settings(ai_max_tool_rounds=5),
+        plot_repo=SimpleNamespace(get_selected_plot=AsyncMock(return_value={"crop": "potato", "name": "Plot", "district": "Kanpur Dehat", "area_ha": 1, "is_harvested": True}), get_plot=AsyncMock(return_value=None)),
+        chat_repo=SimpleNamespace(insert_message=AsyncMock(), list_recent=AsyncMock(return_value=[])),
+        decision_svc=SimpleNamespace(generate_card=AsyncMock()),
+    )
+    dispatcher = SimpleNamespace(
+        execute=AsyncMock(return_value={"prices": [{"modal_price": 890}]}),
+        generated_card=None,
+        pending_actions=[],
+        navigate_to=None,
+        sources=[{"name": "Jhinjhak", "date": "2026-12-30"}],
+    )
+
+    events = [
+        ev
+        async for ev in orch.stream_message(
+            farmer=farmer,
+            message="आलू भाव?",
+            language="hi",
+            plot_id=None,
+            dispatcher=dispatcher,
+            word_delay_s=0.0,
+        )
+    ]
+    types = [e["type"] for e in events]
+    assert "status" in types
+    assert types.count("token") == 3
+    assert "meta" in types
+    assert types[-1] == "done"
+    combined = "".join(e["text"] for e in events if e["type"] == "token")
+    assert combined == "आलू ₹890/क्विंटल है।"
+
+
+async def test_api_routes_registered_and_unauth_blocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "test")
+    get_settings.cache_clear()
+    app = create_app()
+    paths = {route.path for route in app.routes}
+    for expected in (
+        "/api/v1/health",
+        "/api/v1/ready",
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+        "/api/v1/plots",
+        "/api/v1/prices",
+        "/api/v1/calculator/sell-store",
+        "/api/v1/weather",
+        "/api/v1/recommendations",
+        "/api/v1/history",
+        "/api/v1/chat",
+        "/api/v1/chat/stream",
+        "/api/v1/voice/transcribe",
+        "/api/v1/actions/{action_id}/confirm",
+        "/api/v1/actions/{action_id}/cancel",
+        "/api/v1/outcomes",
+        "/api/v1/schemes/match",
+        "/api/v1/advisories",
+        "/api/v1/settings/pin",
+        "/api/v1/settings/data",
+    ):
+        assert expected in paths, f"Missing route: {expected}"
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/api/v1/plots")
+        # Protected route must reject unauthenticated requests immediately with 401 (without hitting DB)
+        assert resp.status_code == 401
+        assert resp.json()["code"] == "UNAUTHORIZED"
+    get_settings.cache_clear()

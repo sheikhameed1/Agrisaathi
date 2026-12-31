@@ -1,0 +1,3 @@
+file,title,source_url,publisher,district,crop,stage,language,issue_date,valid_until,downloaded_on,approved
+# Example (set approved=yes ONLY after verifying the document and official domain):
+# csa_wheat_cri.txt,CSA University Wheat CRI Advisory,https://amfu.csauk.ac.in/,AMFU Kanpur / CSAUAT,Kanpur Dehat,wheat,cri,hi,2026-12-01,2026-12-15,2026-12-02,no

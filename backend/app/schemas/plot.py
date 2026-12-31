@@ -1,0 +1,108 @@
+"""Plot and constraint schemas."""
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import CropType
+
+IrrigationType = Literal["tubewell", "canal", "rainfed", "mixed", "unknown"]
+StorageAccessType = Literal["none", "home", "private_cold_storage", "cooperative_cold_storage", "unknown"]
+AreaUnit = Literal["bigha", "acre", "hectare"]
+ConstraintType = Literal[
+    "cash_needed",
+    "equipment_unavailable",
+    "storage_unavailable",
+    "labour_unavailable",
+    "other",
+]
+
+
+class PlotCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    district: str = Field(default="Kanpur Dehat", min_length=2, max_length=80)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    crop: CropType
+    variety: str | None = Field(default=None, max_length=80)
+    sowing_date: date | None = None
+    area_value: Decimal = Field(gt=0, le=500)
+    area_unit: AreaUnit = "bigha"
+    bigha_to_ha: Decimal | None = Field(default=Decimal("0.253"), ge=Decimal("0.05"), le=Decimal("1.0"))
+    quantity_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    irrigation_type: IrrigationType | None = None
+    storage_access: StorageAccessType | None = None
+    min_acceptable_price_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    cash_needed: Decimal | None = Field(default=None, ge=0, le=10000000)
+    cash_by: date | None = None
+    is_harvested: bool = False
+
+
+class PlotUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    district: str | None = Field(default=None, min_length=2, max_length=80)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    crop: CropType | None = None
+    variety: str | None = Field(default=None, max_length=80)
+    sowing_date: date | None = None
+    area_value: Decimal | None = Field(default=None, gt=0, le=500)
+    area_unit: AreaUnit | None = None
+    bigha_to_ha: Decimal | None = Field(default=None, ge=Decimal("0.05"), le=Decimal("1.0"))
+    quantity_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    irrigation_type: IrrigationType | None = None
+    storage_access: StorageAccessType | None = None
+    min_acceptable_price_q: Decimal | None = Field(default=None, ge=0, le=100000)
+    cash_needed: Decimal | None = Field(default=None, ge=0, le=10000000)
+    cash_by: date | None = None
+    is_harvested: bool | None = None
+
+
+class PlotResponse(BaseModel):
+    id: UUID
+    farmer_id: UUID
+    name: str
+    district: str
+    lat: Decimal
+    lon: Decimal
+    crop: CropType
+    variety: str | None = None
+    sowing_date: date | None = None
+    area_ha: Decimal
+    local_area_unit: AreaUnit
+    local_area_value: Decimal | None = None
+    bigha_to_ha: Decimal | None = None
+    quantity_q: Decimal | None = None
+    irrigation_type: IrrigationType | None = None
+    storage_access: StorageAccessType | None = None
+    min_acceptable_price_q: Decimal | None = None
+    cash_needed: Decimal | None = None
+    cash_by: date | None = None
+    is_harvested: bool
+    is_selected: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConstraintCreateRequest(BaseModel):
+    plot_id: UUID | None = None
+    type: ConstraintType
+    detail: dict[str, Any] = Field(default_factory=dict)
+    expires_on: date
+
+
+class ConstraintResponse(BaseModel):
+    id: UUID
+    farmer_id: UUID
+    plot_id: UUID | None = None
+    type: ConstraintType
+    detail: dict[str, Any]
+    status: str
+    origin_response_id: UUID | None = None
+    confirmed_at: datetime
+    expires_on: date
+    active: bool
+    created_at: datetime
