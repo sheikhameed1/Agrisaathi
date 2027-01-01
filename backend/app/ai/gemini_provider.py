@@ -31,6 +31,13 @@ def _to_gemini_tool(decl: dict[str, Any]) -> types.FunctionDeclaration:
     )
 
 
+def _is_non_retryable_auth_error(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    if not isinstance(code, int):
+        code = getattr(exc, "status_code", None)
+    return code in (401, 403)
+
+
 class GeminiProvider:
     def __init__(self, settings: Settings) -> None:
         if not settings.gemini_api_key.strip():
@@ -71,20 +78,35 @@ class GeminiProvider:
             system_instruction=system_prompt,
             tools=[types.Tool(function_declarations=fn_decls)] if fn_decls else None,
             temperature=0.2,
-            thinking_config=types.ThinkingConfig(thinking_level="low"),
         )
 
-        def _call() -> Any:
-            return self.client.models.generate_content(
-                model=self.settings.gemini_model,
-                contents=contents,
-                config=config,
-            )
+        last_exc: Exception | None = None
+        for idx, model_name in enumerate(self.settings.gemini_model_chain):
+            def _call(m: str = model_name) -> Any:
+                return self.client.models.generate_content(
+                    model=m,
+                    contents=contents,
+                    config=config,
+                )
 
-        resp = await asyncio.wait_for(
-            asyncio.to_thread(_call),
-            timeout=self.settings.gemini_timeout_seconds,
-        )
+            try:
+                resp = await asyncio.wait_for(
+                    asyncio.to_thread(_call),
+                    timeout=self.settings.gemini_timeout_seconds,
+                )
+                break
+            except (errors.APIError, TimeoutError, RuntimeError) as exc:
+                last_exc = exc
+                if _is_non_retryable_auth_error(exc) or idx == len(self.settings.gemini_model_chain) - 1:
+                    raise
+                logger.warning(
+                    "Gemini model %s failed (%s); falling back to next model",
+                    model_name,
+                    type(exc).__name__,
+                )
+        else:
+            assert last_exc is not None
+            raise last_exc
 
         raw_content = None
         tool_calls: list[ToolCallRequest] = []
@@ -113,11 +135,12 @@ class GeminiProvider:
     async def _stream_content(
         self,
         *,
+        model_name: str,
         contents: list[Any],
         config: types.GenerateContentConfig,
     ) -> AsyncIterator[Any]:
         stream = await self.client.aio.models.generate_content_stream(
-            model=self.settings.gemini_model,
+            model=model_name,
             contents=contents,
             config=config,
         )
@@ -131,58 +154,80 @@ class GeminiProvider:
         contents: list[Any],
         tool_declarations: list[dict[str, Any]],
     ) -> AsyncIterator[LLMStreamEvent]:
-        """Stream Gemini text while retaining complete tool-call turns for the orchestrator."""
+        """Stream Gemini text while retaining complete tool-call turns, with up to 5-model fallback."""
         fn_decls = [_to_gemini_tool(decl) for decl in tool_declarations]
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             tools=[types.Tool(function_declarations=fn_decls)] if fn_decls else None,
             temperature=0.3,
-            thinking_config=types.ThinkingConfig(thinking_level="low"),
         )
-        text_parts: list[str] = []
-        tool_calls: dict[str, ToolCallRequest] = {}
-        model_parts: list[types.Part] = []
+        models = self.settings.gemini_model_chain
+        for idx, model_name in enumerate(models):
+            text_parts: list[str] = []
+            tool_calls: dict[str, ToolCallRequest] = {}
+            model_parts: list[types.Part] = []
+            emitted_any = False
 
-        async for chunk in self._stream_content(contents=contents, config=config):
-            candidates = getattr(chunk, "candidates", None)
-            if not candidates:
-                continue
-            content = getattr(candidates[0], "content", None)
-            for part in getattr(content, "parts", None) or []:
-                model_parts.append(part)
-                function_call = getattr(part, "function_call", None)
-                if function_call:
-                    name = getattr(function_call, "name", None)
-                    if not name:
-                        raise RuntimeError("Gemini streamed a tool call without a name.")
-                    call_id = getattr(function_call, "id", None)
-                    key = call_id or name
-                    args = dict(function_call.args) if function_call.args else {}
-                    if key in tool_calls:
-                        tool_calls[key].args.update(args)
-                    else:
-                        tool_calls[key] = ToolCallRequest(
-                            name=name,
-                            args=args,
-                            call_id=call_id,
-                        )
-                    continue
+            try:
+                async for chunk in self._stream_content(
+                    model_name=model_name, contents=contents, config=config
+                ):
+                    candidates = getattr(chunk, "candidates", None)
+                    if not candidates:
+                        continue
+                    content = getattr(candidates[0], "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        model_parts.append(part)
+                        function_call = getattr(part, "function_call", None)
+                        if function_call:
+                            name = getattr(function_call, "name", None)
+                            if not name:
+                                raise RuntimeError("Gemini streamed a tool call without a name.")
+                            emitted_any = True
+                            call_id = getattr(function_call, "id", None)
+                            key = call_id or name
+                            args = dict(function_call.args) if function_call.args else {}
+                            if key in tool_calls:
+                                tool_calls[key].args.update(args)
+                            else:
+                                tool_calls[key] = ToolCallRequest(
+                                    name=name,
+                                    args=args,
+                                    call_id=call_id,
+                                )
+                            continue
 
-                text = getattr(part, "text", None)
-                if text:
-                    text_parts.append(text)
-                    yield LLMStreamEvent(text=text)
+                        text = getattr(part, "text", None)
+                        if text:
+                            emitted_any = True
+                            text_parts.append(text)
+                            yield LLMStreamEvent(text=text)
 
-        calls = list(tool_calls.values())
-        yield LLMStreamEvent(
-            result=LLMResult(
-                text="".join(text_parts).strip(),
-                tool_calls=calls,
-                raw_content=(
-                    types.Content(role="model", parts=model_parts) if calls and model_parts else None
-                ),
-            )
-        )
+                calls = list(tool_calls.values())
+                yield LLMStreamEvent(
+                    result=LLMResult(
+                        text="".join(text_parts).strip(),
+                        tool_calls=calls,
+                        raw_content=(
+                            types.Content(role="model", parts=model_parts)
+                            if calls and model_parts
+                            else None
+                        ),
+                    )
+                )
+                return
+            except (errors.APIError, TimeoutError, RuntimeError) as exc:
+                if (
+                    emitted_any
+                    or _is_non_retryable_auth_error(exc)
+                    or idx == len(models) - 1
+                ):
+                    raise
+                logger.warning(
+                    "Gemini stream model %s failed (%s); falling back to next model",
+                    model_name,
+                    type(exc).__name__,
+                )
 
     async def stream_generate(
         self,
@@ -190,21 +235,40 @@ class GeminiProvider:
         system_prompt: str,
         contents: list[Any],
     ) -> AsyncIterator[str]:
-        """Stream text tokens from Gemini asynchronously."""
+        """Stream text tokens from Gemini asynchronously, with up to 5-model fallback."""
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             temperature=0.3,
-            thinking_config=types.ThinkingConfig(thinking_level="low"),
         )
-        async for chunk in self._stream_content(contents=contents, config=config):
-            candidates = getattr(chunk, "candidates", None)
-            if not candidates:
-                continue
-            content = getattr(candidates[0], "content", None)
-            for part in getattr(content, "parts", None) or []:
-                text = getattr(part, "text", None)
-                if text:
-                    yield text
+        models = self.settings.gemini_model_chain
+        for idx, model_name in enumerate(models):
+            emitted_any = False
+            try:
+                async for chunk in self._stream_content(
+                    model_name=model_name, contents=contents, config=config
+                ):
+                    candidates = getattr(chunk, "candidates", None)
+                    if not candidates:
+                        continue
+                    content = getattr(candidates[0], "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        text = getattr(part, "text", None)
+                        if text:
+                            emitted_any = True
+                            yield text
+                return
+            except (errors.APIError, TimeoutError, RuntimeError) as exc:
+                if (
+                    emitted_any
+                    or _is_non_retryable_auth_error(exc)
+                    or idx == len(models) - 1
+                ):
+                    raise
+                logger.warning(
+                    "Gemini stream model %s failed (%s); falling back to next model",
+                    model_name,
+                    type(exc).__name__,
+                )
 
     async def embed_text(self, text: str) -> list[float]:
         """Embed a single text string in its own request (no task_type for gemini-embedding-2)."""
@@ -234,22 +298,34 @@ class GeminiProvider:
             "Return only the transcript text with no extra commentary."
         )
 
-        def _transcribe() -> str:
-            resp = self.client.models.generate_content(
-                model=self.settings.gemini_model,
-                contents=[
-                    types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
-                    types.Part.from_text(text=prompt),
-                ],
-                config=types.GenerateContentConfig(temperature=0.0),
-            )
-            return (getattr(resp, "text", None) or "").strip()
-
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(_transcribe),
-                timeout=self.settings.gemini_timeout_seconds,
-            )
+            models = self.settings.gemini_model_chain
+            for idx, model_name in enumerate(models):
+                def _transcribe_with_model(m: str = model_name) -> str:
+                    resp = self.client.models.generate_content(
+                        model=m,
+                        contents=[
+                            types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
+                            types.Part.from_text(text=prompt),
+                        ],
+                        config=types.GenerateContentConfig(temperature=0.0),
+                    )
+                    return (getattr(resp, "text", None) or "").strip()
+
+                try:
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(_transcribe_with_model),
+                        timeout=self.settings.gemini_timeout_seconds,
+                    )
+                except (errors.APIError, TimeoutError, RuntimeError) as exc:
+                    if _is_non_retryable_auth_error(exc) or idx == len(models) - 1:
+                        raise
+                    logger.warning(
+                        "Gemini transcription model %s failed (%s); falling back to next model",
+                        model_name,
+                        type(exc).__name__,
+                    )
+            raise ExternalServiceError("Voice transcription is temporarily unavailable. Please try again.")
         except TimeoutError as exc:
             logger.warning(
                 "Gemini audio transcription timed out after %.1f seconds",

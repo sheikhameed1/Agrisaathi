@@ -52,7 +52,8 @@ class Settings(BaseSettings):
 
     # AI Layer (Gemini default; swappable via provider interface)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_models: str = "gemini-3.1-flash-lite,gemini-3.8-flash,gemini-3-flash-preview,gemini-flash-latest"
     gemini_embed_model: str = "gemini-embedding-2"
     gemini_embed_dim: int = Field(default=768, ge=128, le=3072)
     gemini_timeout_seconds: float = Field(default=30.0, gt=0)
@@ -96,6 +97,18 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def gemini_model_chain(self) -> list[str]:
+        """Return primary model followed by unique fallback models, capped at 5 models max."""
+        raw = [self.gemini_model.strip(), *[m.strip() for m in self.gemini_fallback_models.split(",")]]
+        seen: list[str] = []
+        for model in raw:
+            if model and model not in seen:
+                seen.append(model)
+            if len(seen) >= 5:
+                break
+        return seen
 
     @property
     def is_production(self) -> bool:

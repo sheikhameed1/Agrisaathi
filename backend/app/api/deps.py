@@ -161,7 +161,7 @@ def get_gemini_provider(settings: Settings = Depends(get_settings)) -> GeminiPro
     global _gemini_provider_cache, _gemini_provider_key
     key = (
         settings.gemini_api_key.strip(),
-        settings.gemini_model,
+        tuple(settings.gemini_model_chain),
         settings.gemini_timeout_seconds,
     )
     if _gemini_provider_cache is None or _gemini_provider_key != key:
