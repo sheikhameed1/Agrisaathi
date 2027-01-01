@@ -16,6 +16,11 @@ FROM chat_messages
 WHERE farmer_id = %(farmer_id)s
 ORDER BY created_at ASC, CASE role WHEN 'assistant' THEN 1 ELSE 0 END;
 
+-- name: delete_chat_message
+DELETE FROM chat_messages
+WHERE id = %(message_id)s AND farmer_id = %(farmer_id)s
+RETURNING id;
+
 -- name: list_pending_actions
 SELECT id, farmer_id, action_type, payload_json, summary_hi, summary_en,
        CASE WHEN status = 'pending' AND expires_at <= now() THEN 'expired' ELSE status END AS status,

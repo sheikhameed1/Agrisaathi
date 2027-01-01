@@ -363,6 +363,14 @@ class ChatRepository:
             )
             return await cur.fetchall()
 
+    async def delete_message(self, farmer_id: UUID, message_id: UUID) -> bool:
+        async with self.conn.cursor() as cur:
+            await cur.execute(
+                get_query("chat.sql", "delete_chat_message"),
+                {"farmer_id": farmer_id, "message_id": message_id},
+            )
+            return (await cur.fetchone()) is not None
+
     async def list_pending_actions(self, farmer_id: UUID) -> list[dict[str, Any]]:
         async with self.conn.cursor() as cur:
             await cur.execute(

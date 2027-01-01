@@ -136,12 +136,13 @@ export const HomeChatPage: React.FC = () => {
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const assistantId = `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const userMessageId = `user-${assistantId}`;
     setChatErr(null);
     setStreamStatus(null);
     setQuickReplies([]);
     setMessages((prev) => [
       ...prev,
-      { id: `user-${assistantId}`, role: "user", content: trimmed },
+      { id: userMessageId, role: "user", content: trimmed },
       { id: assistantId, role: "assistant", content: "" },
     ]);
     setInputText("");
@@ -239,18 +240,29 @@ export const HomeChatPage: React.FC = () => {
         window.clearTimeout(typingTimerRef.current);
         typingTimerRef.current = null;
       }
-      if (!controller.signal.aborted) {
+      if (controller.signal.aborted) {
+        setMessages((prev) =>
+          prev.filter(
+            (message) =>
+              message.id !== userMessageId &&
+              (message.id !== assistantId || Boolean(message.content))
+          )
+        );
+        setInputText((prev) => prev || trimmed);
+      } else {
         setChatErr(err instanceof Error ? err.message : "Could not send message.");
+        setMessages((prev) =>
+          prev.filter((message) => message.id !== assistantId || Boolean(message.content))
+        );
       }
-      setMessages((prev) =>
-        prev.filter((message) => message.id !== assistantId || Boolean(message.content))
-      );
     } finally {
       if (abortControllerRef.current === controller) abortControllerRef.current = null;
       sendingRef.current = false;
       setSending(false);
       setStreamStatus(null);
-      void queryClient.invalidateQueries({ queryKey: ["chatHistory", farmer?.id] });
+      if (!controller.signal.aborted) {
+        void queryClient.invalidateQueries({ queryKey: ["chatHistory", farmer?.id] });
+      }
       void refreshPlots();
     }
   };
@@ -652,10 +664,11 @@ export const HomeChatPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={!inputText.trim()}
-                className="touch-target flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-leaf-600 text-white transition hover:bg-leaf-700 disabled:bg-soil-100 disabled:text-soil-800/35"
+                className="touch-target flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-leaf-600 px-3 text-white transition hover:bg-leaf-700 disabled:bg-soil-100 disabled:text-soil-800/35"
                 aria-label={t(language, "send")}
               >
                 <ArrowUp className="h-5 w-5" />
+                <span className="text-sm font-semibold">{t(language, "send")}</span>
               </button>
             )}
           </div>

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
@@ -42,6 +43,7 @@ from app.schemas.decision import ChatRequest
 from app.services.market_weather_service import MarketWeatherService
 
 router = APIRouter(tags=["chat", "actions"])
+logger = logging.getLogger("agrisaathi.api.chat")
 
 MAX_AUDIO_BYTES = 5 * 1024 * 1024  # 5 MB limit for short voice query
 
@@ -156,7 +158,7 @@ async def chat_stream(
                 settings=settings,
                 pool=pool,
             )
-            await chat_repo.insert_message(
+            user_message = await chat_repo.insert_message(
                 farmer_id=session.farmer_id,
                 plot_id=req.plot_id,
                 role="user",
@@ -175,6 +177,14 @@ async def chat_stream(
             ):
                 yield f"data: {json.dumps(event, default=str, ensure_ascii=False)}\n\n"
         except asyncio.CancelledError:
+            async with pool.connection() as conn:
+                deleted = await ChatRepository(conn).delete_message(
+                    session.farmer_id,
+                    user_message["id"],
+                )
+                await conn.commit()
+            if not deleted:
+                logger.warning("Cancelled stream user message was not found for cleanup")
             raise
         except Exception:
             err = {

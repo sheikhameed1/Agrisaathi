@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MarketPage } from "../pages/MarketPage";
@@ -42,6 +42,7 @@ const mockPlots: Plot[] = [
 ];
 
 let currentSelectedPlot: Plot = mockPlots[0];
+const speechMocks = vi.hoisted(() => ({ toggleListening: vi.fn() }));
 
 vi.mock("../context/AppContext", () => ({
   useApp: () => ({
@@ -72,13 +73,14 @@ vi.mock("../hooks/useSpeech", () => ({
     error: null,
     speak: vi.fn(),
     stopSpeaking: vi.fn(),
-    toggleListening: vi.fn(),
+    toggleListening: speechMocks.toggleListening,
   }),
 }));
 
 describe("P1 fixes", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    speechMocks.toggleListening.mockReset();
     currentSelectedPlot = mockPlots[0];
   });
 
@@ -234,5 +236,68 @@ describe("P1 fixes", () => {
     await waitFor(() => {
       expect(screen.getByText(/Network dropped/)).toBeInTheDocument();
     });
+  });
+
+  it("keeps dictated text in the composer until the user presses Send", async () => {
+    vi.spyOn(api, "getFollowUps").mockResolvedValue([]);
+    vi.spyOn(api, "getChatHistory").mockResolvedValue([]);
+    const streamSpy = vi.spyOn(api, "streamChat").mockResolvedValue();
+    speechMocks.toggleListening.mockImplementation(
+      (onTranscript: (transcript: string) => void) => onTranscript("What is wheat price?")
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <HomeChatPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Tap the mic to speak/i }));
+    expect(screen.getByRole("textbox")).toHaveValue("What is wheat price?");
+    expect(streamSpy).not.toHaveBeenCalled();
+    expect(screen.getByText("Send")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(streamSpy).toHaveBeenCalledTimes(1));
+    expect(streamSpy.mock.calls[0][0].message).toBe("What is wheat price?");
+  });
+
+  it("removes the interrupted user message from the visible conversation", async () => {
+    vi.spyOn(api, "getFollowUps").mockResolvedValue([]);
+    vi.spyOn(api, "getChatHistory").mockResolvedValue([]);
+    vi.spyOn(api, "streamChat").mockImplementation(
+      ({ signal }) =>
+        new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true }
+          );
+        })
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <HomeChatPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "What is wheat price?" } });
+    fireEvent.submit(input.closest("form")!);
+    const chat = screen.getByRole("region", { name: "Chat messages" });
+    expect(within(chat).getByText("What is wheat price?")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop response" }));
+    await waitFor(() =>
+      expect(within(chat).queryByText("What is wheat price?")).not.toBeInTheDocument()
+    );
+    expect(screen.getByRole("textbox")).toHaveValue("What is wheat price?");
   });
 });

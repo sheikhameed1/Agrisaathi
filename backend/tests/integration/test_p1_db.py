@@ -129,6 +129,49 @@ async def test_p1_4_cancelled_stream_saves_partial_reply(app_client: AsyncClient
 
 
 @pytest.mark.asyncio
+async def test_cancelled_chat_stream_removes_its_user_message(app_client: AsyncClient) -> None:
+    from app.api.deps import CurrentSession
+    from app.api.v1.chat_actions import chat_stream
+    from app.core.config import get_settings
+    from app.schemas.decision import ChatRequest
+
+    phone = _unique_phone()
+    reg = await app_client.post(
+        "/api/v1/auth/register",
+        json={"name": "Cancel Farmer", "phone": phone, "pin": "123456", "language": "en"},
+    )
+    assert reg.status_code == 201
+    farmer = (await app_client.get("/api/v1/auth/me")).json()["farmer"]
+    farmer_id = uuid.UUID(farmer["id"])
+    farmer["id"] = farmer_id
+
+    session = CurrentSession(
+        session_id=uuid.uuid4(),
+        farmer_id=farmer_id,
+        csrf_token=reg.json()["csrf_token"],
+        farmer=farmer,
+        raw_token="test",
+    )
+
+    response = await chat_stream(
+        req=ChatRequest(message="Cancel this question", language="en"),
+        session=session,
+        _rl=None,
+        settings=get_settings(),
+        gemini=_SlowFakeLLM(["First ", "second"], delay_s=0.01),  # type: ignore[arg-type]
+    )
+    stream = response.body_iterator
+    first_event = await anext(stream)
+    assert '"type": "token"' in first_event
+
+    with pytest.raises(asyncio.CancelledError):
+        await stream.athrow(asyncio.CancelledError())
+
+    history = (await app_client.get("/api/v1/chat/history")).json()
+    assert not any(message["content"] == "Cancel this question" for message in history)
+
+
+@pytest.mark.asyncio
 async def test_p1_6_stale_card_invalidated_on_newer_price_and_constraint(app_client: AsyncClient) -> None:
     phone = _unique_phone()
     reg = await app_client.post(
