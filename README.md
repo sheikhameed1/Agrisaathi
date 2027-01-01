@@ -266,7 +266,9 @@ If the app is put on an online server, the data is stored on that server instead
 
 ## For developers
 
-**Parts:** React + TypeScript frontend (port 5173), FastAPI (Python 3.12) backend (port 8000), PostgreSQL 16 with `pgvector` (port 5432), Gemini for AI. Both the default `docker-compose.yml` and backend Dockerfile run database migrations before starting the API. Set `MIGRATION_DATABASE_URL` to a direct database URL when the runtime `DATABASE_URL` uses a transaction-pooled endpoint. Both Docker images honor `PORT`; the frontend image also needs `API_UPSTREAM` set to the backend service origin (without a path). The default Compose port mappings publish all three ports on all host network interfaces.
+**Parts:** React + TypeScript frontend (port 5173), FastAPI (Python 3.12) backend (port 8000), PostgreSQL 16 with `pgvector` (port 5432), Gemini for AI. The backend Docker image runs migrations and seeds reference data before starting the API; Docker Compose runs migrations, and local sample data is loaded separately in Step 6. Set `MIGRATION_DATABASE_URL` to a direct database URL when the runtime `DATABASE_URL` uses a transaction-pooled endpoint. Both Docker images honor `PORT`; the frontend image also needs `API_UPSTREAM` set to the backend service origin (without a path). The default Compose port mappings publish all three ports on all host network interfaces.
+
+When deploying the backend on Render, leave its Docker Command unset to use the Dockerfile startup sequence. If you set a custom command, it must run migrations and `python -m app.db.seed` before starting Uvicorn.
 
 - API docs (development only): http://localhost:8000/api/docs
 - Health check: http://localhost:8000/api/v1/ready

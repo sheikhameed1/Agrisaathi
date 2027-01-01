@@ -32,4 +32,4 @@ EXPOSE 10000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '10000') + '/api/v1/ready', timeout=3)"]
 
-CMD ["sh", "-c", "if [ -n \"${MIGRATION_DATABASE_URL:-}\" ]; then DATABASE_URL=\"$MIGRATION_DATABASE_URL\" python -m app.db.migrate; else python -m app.db.migrate; fi && exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-10000}\" --workers 1"]
+CMD ["sh", "-c", "if [ -n \"${MIGRATION_DATABASE_URL:-}\" ]; then DATABASE_URL=\"$MIGRATION_DATABASE_URL\" python -m app.db.migrate; else python -m app.db.migrate; fi && python -m app.db.seed && exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-10000}\" --workers 1"]
