@@ -1,5 +1,6 @@
 """Chat, ephemeral voice transcription fallback, and two-step pending action endpoints."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -10,6 +11,8 @@ from fastapi.responses import StreamingResponse
 from psycopg import AsyncConnection
 
 from app.ai.gemini_provider import GeminiProvider
+from app.ai.orchestrator import ChatOrchestrator
+from app.ai.rag import RagService
 from app.ai.tools import ToolDispatcher
 from app.api.deps import (
     CurrentSession,
@@ -25,11 +28,12 @@ from app.api.deps import (
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ExternalServiceError
 from app.core.logging import request_id_ctx
-from app.db.pool import get_db_conn
+from app.db.pool import get_db_conn, get_pool
 from app.repositories.domain_repos import (
     ChatRepository,
     ConstraintRepository,
     DecisionRepository,
+    KnowledgeRepository,
     MarketRepository,
     WeatherRepository,
 )
@@ -49,6 +53,14 @@ async def chat_history(
     conn: AsyncConnection = Depends(get_db_conn),
 ) -> list[dict[str, Any]]:
     return await ChatRepository(conn).list_recent(session.farmer_id, min(limit, 100))
+
+
+@router.get("/actions/pending")
+async def list_pending_actions(
+    session: CurrentSession = Depends(get_current_session),
+    conn: AsyncConnection = Depends(get_db_conn),
+) -> list[dict[str, Any]]:
+    return await ChatRepository(conn).list_pending_actions(session.farmer_id)
 
 
 @router.post("/chat")
@@ -105,36 +117,45 @@ async def chat_stream(
     req: ChatRequest,
     session: CurrentSession = Depends(require_csrf),
     _rl: None = Depends(check_chat_rate_limit),
-    conn: AsyncConnection = Depends(get_db_conn),
     settings: Settings = Depends(get_settings),
     gemini: GeminiProvider | None = Depends(get_gemini_provider),
 ) -> StreamingResponse:
     """Server-Sent Events endpoint streaming tokens, tool status, cards, and follow-up suggestions."""
     lang = req.language or session.farmer["language"]
-    chat_repo = ChatRepository(conn)
-    decision_svc = build_decision_service(conn, settings)
-    action_svc = build_action_service(conn, settings)
-    rag_svc = build_rag_service(conn, settings, gemini)
-    mw_svc = MarketWeatherService(MarketRepository(conn), WeatherRepository(conn), settings)
-
-    dispatcher = ToolDispatcher(
-        farmer_id=session.farmer_id,
-        request_id=request_id_ctx.get(),
-        plot_repo=PlotRepository(conn),
-        market_repo=MarketRepository(conn),
-        decision_repo=DecisionRepository(conn),
-        constraint_repo=ConstraintRepository(conn),
-        chat_repo=chat_repo,
-        market_weather_svc=mw_svc,
-        decision_svc=decision_svc,
-        action_svc=action_svc,
-        rag_svc=rag_svc,
-        settings=settings,
-    )
-    orchestrator = build_orchestrator(conn, settings, gemini)
+    pool = get_pool()
 
     async def event_gen() -> AsyncIterator[str]:
-        try:
+        async with pool.connection() as conn:
+            chat_repo = ChatRepository(conn)
+            plot_repo = PlotRepository(conn)
+            market_repo = MarketRepository(conn)
+            weather_repo = WeatherRepository(conn)
+            decision_repo = DecisionRepository(conn)
+            constraint_repo = ConstraintRepository(conn)
+            decision_svc = build_decision_service(conn, settings)
+            action_svc = build_action_service(conn, settings)
+            rag_svc = RagService(KnowledgeRepository(conn), gemini, settings)
+            mw_svc = MarketWeatherService(market_repo, weather_repo, settings)
+            dispatcher = ToolDispatcher(
+                farmer_id=session.farmer_id,
+                request_id=request_id_ctx.get(),
+                plot_repo=plot_repo,
+                market_repo=market_repo,
+                decision_repo=decision_repo,
+                constraint_repo=constraint_repo,
+                chat_repo=chat_repo,
+                market_weather_svc=mw_svc,
+                decision_svc=decision_svc,
+                action_svc=action_svc,
+                rag_svc=rag_svc,
+                settings=settings,
+                pool=pool,
+            )
+            orchestrator = ChatOrchestrator(
+                llm=gemini,
+                settings=settings,
+                pool=pool,
+            )
             await chat_repo.insert_message(
                 farmer_id=session.farmer_id,
                 plot_id=req.plot_id,
@@ -142,6 +163,8 @@ async def chat_stream(
                 content=req.message,
             )
             await conn.commit()
+
+        try:
             async for event in orchestrator.stream_message(
                 farmer=session.farmer,
                 message=req.message,
@@ -151,9 +174,9 @@ async def chat_stream(
                 persist_user_message=False,
             ):
                 yield f"data: {json.dumps(event, default=str, ensure_ascii=False)}\n\n"
-            await conn.commit()
+        except asyncio.CancelledError:
+            raise
         except Exception:
-            await conn.rollback()
             err = {
                 "type": "error",
                 "message": (

@@ -7,6 +7,7 @@ from typing import Any
 from app.clients.agmarknet_client import AgmarknetClient
 from app.clients.open_meteo_client import OpenMeteoClient
 from app.core.config import Settings
+from app.core.time import today_ist
 from app.repositories.domain_repos import MarketRepository, WeatherRepository
 from app.services.field_rules_service import evaluate_field_rules, is_price_stale, is_weather_stale
 
@@ -62,7 +63,7 @@ class MarketWeatherService:
                 )
 
         rows = await self.market_repo.list_latest_prices(district=target_district, commodity=commodity)
-        today = date.today()
+        today = today_ist()
         return [
             {**r, "is_stale": is_price_stale(r["price_date"], self.settings.price_stale_days, today)}
             for r in rows
@@ -77,7 +78,7 @@ class MarketWeatherService:
         refresh: bool = False,
     ) -> dict[str, Any]:
         target_district = district or self.settings.default_district
-        row = await self.weather_repo.get_latest(target_district)
+        row = await self.weather_repo.get_latest(target_district, lat=lat, lon=lon)
         needs_refresh = refresh or (row is None) or is_weather_stale(
             row["fetched_at"], self.settings.weather_stale_hours
         )

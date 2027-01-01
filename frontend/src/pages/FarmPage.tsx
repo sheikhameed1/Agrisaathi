@@ -34,7 +34,7 @@ export const FarmPage: React.FC = () => {
     e.preventDefault();
     setErr(null);
     if (!crop || !areaVal || !areaUnit) {
-      setErr(language === "hi" ? "फसल और खेत का बिघा/एकड़ का प्रकार चुनें।" : "Choose a crop and area unit.");
+      setErr(language === "hi" ? "फसल और खेत का बीघा/एकड़ का प्रकार चुनें।" : "Choose a crop and area unit.");
       return;
     }
     try {
@@ -72,8 +72,16 @@ export const FarmPage: React.FC = () => {
   const startEdit = (plot: Plot) => {
     setEditing(plot);
     setEditValues({
+      name: plot.name,
       crop: plot.crop,
       district: plot.district,
+      variety: plot.variety ?? "",
+      sowing_date: plot.sowing_date ?? "",
+      cash_by: plot.cash_by ?? "",
+      area_value: plot.local_area_value != null ? String(plot.local_area_value) : "",
+      area_unit: plot.local_area_unit || "bigha",
+      bigha_to_ha: plot.bigha_to_ha != null ? String(plot.bigha_to_ha) : "",
+      irrigation_type: plot.irrigation_type || "unknown",
       quantity_q: plot.quantity_q ? String(plot.quantity_q) : "",
       min_acceptable_price_q: plot.min_acceptable_price_q ? String(plot.min_acceptable_price_q) : "",
       cash_needed: plot.cash_needed ? String(plot.cash_needed) : "",
@@ -95,16 +103,26 @@ export const FarmPage: React.FC = () => {
       "price_later_low_q",
       "price_later_expected_q",
       "price_later_high_q",
+      "area_value",
+      "bigha_to_ha",
     ] as const;
     const payload: Record<string, unknown> = {
+      name: String(editValues.name ?? "").trim() || editing.name,
       crop: editValues.crop,
       district: editValues.district,
+      variety: String(editValues.variety ?? "").trim() || null,
+      sowing_date: String(editValues.sowing_date ?? "").trim() || null,
+      cash_by: String(editValues.cash_by ?? "").trim() || null,
+      area_unit: editValues.area_unit || "bigha",
+      irrigation_type: editValues.irrigation_type || null,
       storage_access: editValues.storage_access,
       is_harvested: editValues.is_harvested,
     };
     for (const key of numericKeys) {
-      const value = String(editValues[key] ?? "");
-      if (value !== "") {
+      const value = String(editValues[key] ?? "").trim();
+      if (value === "") {
+        payload[key] = null;
+      } else {
         const number = Number(value);
         if (!Number.isFinite(number) || number < 0) {
           setErr(language === "hi" ? "नकारात्मक संख्या स्वीकार नहीं है।" : "Negative numbers are not allowed.");
@@ -183,7 +201,7 @@ export const FarmPage: React.FC = () => {
               className="rounded-xl border border-soil-800/20 bg-white px-3 py-2.5 text-sm"
             >
               <option value="">बीघा/एकड़ चुनें / Choose unit</option>
-              <option value="bigha">बिघा / Bigha</option>
+              <option value="bigha">बीघा / Bigha</option>
               <option value="acre">एकड़ / Acre</option>
               <option value="hectare">हेक्टेयर / Hectare</option>
             </select>
@@ -222,6 +240,12 @@ export const FarmPage: React.FC = () => {
             <h2 className="col-span-full font-bold text-soil-900">
               {language === "hi" ? "खेत संपादित करें" : "Edit plot"}
             </h2>
+            <input
+              value={String(editValues.name ?? "")}
+              onChange={(e) => setEditValues((v) => ({ ...v, name: e.target.value }))}
+              placeholder={language === "hi" ? "खेत का नाम" : "Plot name"}
+              className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
+            />
             <select
               value={String(editValues.crop)}
               onChange={(e) => setEditValues((v) => ({ ...v, crop: e.target.value }))}
@@ -237,6 +261,71 @@ export const FarmPage: React.FC = () => {
               placeholder={language === "hi" ? "जिला" : "District"}
               className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
             />
+            <input
+              value={String(editValues.variety ?? "")}
+              onChange={(e) => setEditValues((v) => ({ ...v, variety: e.target.value }))}
+              placeholder={language === "hi" ? "किस्म (वैकल्पिक)" : "Variety (optional)"}
+              className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
+            />
+            <div>
+              <label className="text-[11px] text-soil-800/70">{language === "hi" ? "बुवाई की तारीख" : "Sowing date"}</label>
+              <input
+                type="date"
+                value={String(editValues.sowing_date ?? "")}
+                onChange={(e) => setEditValues((v) => ({ ...v, sowing_date: e.target.value }))}
+                className="w-full rounded-xl border border-soil-800/20 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-soil-800/70">{language === "hi" ? "नकद चाहिए तारीख" : "Cash-needed date"}</label>
+              <input
+                type="date"
+                value={String(editValues.cash_by ?? "")}
+                onChange={(e) => setEditValues((v) => ({ ...v, cash_by: e.target.value }))}
+                className="w-full rounded-xl border border-soil-800/20 px-3 py-2 text-sm"
+              />
+            </div>
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              value={String(editValues.area_value ?? "")}
+              onChange={(e) => setEditValues((v) => ({ ...v, area_value: e.target.value }))}
+              placeholder={language === "hi" ? "क्षेत्रफल (खाली छोड़ने पर अज्ञात)" : "Area (blank = unknown)"}
+              className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
+            />
+            <select
+              value={String(editValues.area_unit ?? "bigha")}
+              onChange={(e) => setEditValues((v) => ({ ...v, area_unit: e.target.value }))}
+              className="rounded-xl border border-soil-800/20 bg-white px-3 py-2.5 text-sm"
+            >
+              <option value="bigha">बीघा / Bigha</option>
+              <option value="acre">एकड़ / Acre</option>
+              <option value="hectare">हेक्टेयर / Hectare</option>
+            </select>
+            {editValues.area_unit === "bigha" && (
+              <input
+                type="number"
+                step="0.001"
+                min="0.05"
+                max="1"
+                value={String(editValues.bigha_to_ha ?? "")}
+                onChange={(e) => setEditValues((v) => ({ ...v, bigha_to_ha: e.target.value }))}
+                placeholder={language === "hi" ? "बीघा से हेक्टेयर मान (जैसे 0.253)" : "Bigha to ha factor (e.g. 0.253)"}
+                className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
+              />
+            )}
+            <select
+              value={String(editValues.irrigation_type ?? "unknown")}
+              onChange={(e) => setEditValues((v) => ({ ...v, irrigation_type: e.target.value }))}
+              className="rounded-xl border border-soil-800/20 bg-white px-3 py-2.5 text-sm"
+            >
+              <option value="unknown">{language === "hi" ? "सिंचाई पता नहीं" : "Irrigation unknown"}</option>
+              <option value="tubewell">{language === "hi" ? "ट्यूबवेल" : "Tubewell"}</option>
+              <option value="canal">{language === "hi" ? "नहर" : "Canal"}</option>
+              <option value="rainfed">{language === "hi" ? "वर्षा आधारित" : "Rainfed"}</option>
+              <option value="mixed">{language === "hi" ? "मिश्रित" : "Mixed"}</option>
+            </select>
             {([
               ["quantity_q", language === "hi" ? "पैदावार (क्विंटल)" : "Quantity (q)"],
               ["min_acceptable_price_q", language === "hi" ? "न्यूनतम भाव (₹/q)" : "Minimum price (Rs/q)"],
@@ -300,7 +389,12 @@ export const FarmPage: React.FC = () => {
                   <div>
                     <h3 className="font-bold text-soil-900">{p.name}</h3>
                     <p className="text-xs text-soil-800/70">
-                      {cropLabel(language, p.crop)} · {p.area_ha} ha ({p.local_area_value} {p.local_area_unit})
+                      {cropLabel(language, p.crop)} ·{" "}
+                      {p.area_ha != null
+                        ? `${p.area_ha} ha (${p.local_area_value ?? ""} ${p.local_area_unit})`
+                        : language === "hi"
+                          ? "क्षेत्रफल अज्ञात"
+                          : "Area unknown"}
                     </p>
                   </div>
                   {p.is_selected && <Badge tone="green">{language === "hi" ? "चयनित" : "Active"}</Badge>}

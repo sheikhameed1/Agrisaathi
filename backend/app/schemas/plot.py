@@ -29,7 +29,7 @@ class PlotCreateRequest(BaseModel):
     crop: CropType
     variety: str | None = Field(default=None, max_length=80)
     sowing_date: date | None = None
-    area_value: Decimal = Field(gt=0, le=500)
+    area_value: Decimal | None = Field(default=None, gt=0, le=500)
     area_unit: AreaUnit = "bigha"
     bigha_to_ha: Decimal | None = Field(default=Decimal("0.253"), ge=Decimal("0.05"), le=Decimal("1.0"))
     quantity_q: Decimal | None = Field(default=None, ge=0, le=100000)
@@ -77,7 +77,7 @@ class PlotResponse(BaseModel):
     crop: CropType
     variety: str | None = None
     sowing_date: date | None = None
-    area_ha: Decimal
+    area_ha: Decimal | None = None
     local_area_unit: AreaUnit
     local_area_value: Decimal | None = None
     bigha_to_ha: Decimal | None = None

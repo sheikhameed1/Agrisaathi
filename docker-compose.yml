@@ -37,6 +37,8 @@ services:
       - ./backend/app:/app/app
       - ./backend/scripts:/app/scripts
       - ./backend/knowledge:/app/knowledge
+      - ./backend/tests:/app/tests
+      - ./backend/pyproject.toml:/app/pyproject.toml
 
   frontend:
     image: node:22-alpine

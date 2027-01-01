@@ -12,7 +12,7 @@
 | # | Milestone | Status | Notes |
 |---|---|---|---|
 | M0 | Foundations & Environment | Done | Repo scaffold, config, logging, error envelope, DB pool, Docker/Caddy, health probes |
-| M1 | DB Schema, Migrations & Seed Data | Done | Numbered raw SQL migrations (`001`–`003`), idempotent advisory-locked runner, `seed.sql` (DEMO DATA), 10 named SQL query files |
+| M1 | DB Schema, Migrations & Seed Data | Done | Numbered raw SQL migrations (`001`–`005`), idempotent advisory-locked runner, `seed.sql` (DEMO DATA), 10 named SQL query files |
 | M2 | Auth, Security, Plots & Settings APIs | Done | Argon2id PIN, HttpOnly `SameSite=Strict` cookie + CSRF, lockout, cookie-first auth check (401 before DB hit), plot CRUD, constraints, undo |
 | M3 | Market, Weather, Calculator & Decision Engine | Done | AGMARKNET + CSV fallback, Open-Meteo, exact Decimal sell/store/MSP calculator, field rules, cards, alerts, outcomes, schemes |
 | M4 | Official Knowledge RAG Pipeline | Done | Allowlist validation (`manifest.csv`), 500-word overlap chunking, single-request 768-dim `pgvector` ingestion, freshness filter |

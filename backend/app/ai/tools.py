@@ -14,8 +14,11 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from psycopg_pool import AsyncConnectionPool
+
 from app.ai.rag import RagService
 from app.core.config import Settings
+from app.core.time import today_ist
 from app.repositories.domain_repos import (
     ChatRepository,
     ConstraintRepository,
@@ -76,9 +79,9 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
         "parameters": {
             "type": "OBJECT",
             "properties": {
+                "plot_id": {"type": "STRING", "description": "Optional plot UUID; defaults to selected plot"},
                 "crop": {"type": "STRING", "description": "potato, wheat, or paddy"},
                 "quantity_q": {"type": "NUMBER"},
-                "sowing_date": {"type": "STRING", "description": "YYYY-MM-DD"},
                 "price_now_q": {"type": "NUMBER"},
                 "min_acceptable_take_home_q": {"type": "NUMBER"},
                 "storage_rent_q": {"type": "NUMBER"},
@@ -169,11 +172,14 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "update_plot",
-        "description": "Prepare a pending confirmation card to update plot fields (quantity, sowing date, min price, cash needed).",
+        "description": "Prepare a pending confirmation card to update plot fields (crop, district, quantity, sowing date, min price, cash needed).",
         "parameters": {
             "type": "OBJECT",
             "properties": {
                 "plot_id": {"type": "STRING"},
+                "crop": {"type": "STRING", "description": "wheat, paddy, or potato"},
+                "district": {"type": "STRING"},
+                "sowing_date": {"type": "STRING", "description": "YYYY-MM-DD"},
                 "quantity_q": {"type": "NUMBER"},
                 "min_acceptable_price_q": {"type": "NUMBER"},
                 "cash_needed": {"type": "NUMBER"},
@@ -215,6 +221,7 @@ class ToolDispatcher:
         action_svc: PendingActionService,
         rag_svc: RagService,
         settings: Settings,
+        pool: AsyncConnectionPool | None = None,
     ) -> None:
         self.farmer_id = farmer_id
         self.request_id = request_id
@@ -228,6 +235,7 @@ class ToolDispatcher:
         self.action_svc = action_svc
         self.rag_svc = rag_svc
         self.settings = settings
+        self.pool = pool
         # Captured side effects to surface neatly to the UI
         self.generated_card: dict[str, Any] | None = None
         self.pending_actions: list[dict[str, Any]] = []
@@ -235,6 +243,101 @@ class ToolDispatcher:
         self.sources: list[dict[str, Any]] = []
 
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if self.pool is not None:
+            return await self._execute_with_pool(name, args)
+        return await self._execute_on_current_conn(name, args)
+
+    async def _execute_with_pool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        from app.repositories.domain_repos import (
+            KnowledgeRepository,
+            OutcomeRepository,
+            SchemeRepository,
+            WeatherRepository,
+        )
+
+        assert self.pool is not None
+        start = time.perf_counter()
+        status = "ok"
+        error_text: str | None = None
+        result: dict[str, Any]
+        async with self.pool.connection() as conn:
+            plot_repo = PlotRepository(conn)
+            market_repo = MarketRepository(conn)
+            weather_repo = WeatherRepository(conn)
+            decision_repo = DecisionRepository(conn)
+            constraint_repo = ConstraintRepository(conn)
+            chat_repo = ChatRepository(conn)
+            mw_svc = MarketWeatherService(market_repo, weather_repo, self.settings)
+            decision_svc = DecisionService(
+                plot_repo=plot_repo,
+                market_repo=market_repo,
+                weather_repo=weather_repo,
+                decision_repo=decision_repo,
+                constraint_repo=constraint_repo,
+                outcome_repo=OutcomeRepository(conn),
+                scheme_repo=SchemeRepository(conn),
+                settings=self.settings,
+            )
+            action_svc = PendingActionService(
+                chat_repo=chat_repo,
+                plot_repo=plot_repo,
+                constraint_repo=constraint_repo,
+                decision_repo=decision_repo,
+                decision_service=decision_svc,
+                settings=self.settings,
+            )
+            rag_svc = RagService(KnowledgeRepository(conn), self.rag_svc.embedder, self.settings)
+            scoped = ToolDispatcher(
+                farmer_id=self.farmer_id,
+                request_id=self.request_id,
+                plot_repo=plot_repo,
+                market_repo=market_repo,
+                decision_repo=decision_repo,
+                constraint_repo=constraint_repo,
+                chat_repo=chat_repo,
+                market_weather_svc=mw_svc,
+                decision_svc=decision_svc,
+                action_svc=action_svc,
+                rag_svc=rag_svc,
+                settings=self.settings,
+                pool=None,
+            )
+            try:
+                async with conn.transaction():
+                    result = await scoped._dispatch(name, args)
+                await conn.commit()
+            except Exception as exc:
+                await conn.rollback()
+                status = "error"
+                error_text = type(exc).__name__
+                logger.warning("Tool %s failed (%s)", name, error_text)
+                result = {"error": f"Could not complete {name}."}
+            finally:
+                if scoped.generated_card is not None:
+                    self.generated_card = scoped.generated_card
+                if scoped.pending_actions:
+                    self.pending_actions.extend(scoped.pending_actions)
+                if scoped.navigate_to is not None:
+                    self.navigate_to = scoped.navigate_to
+                if scoped.sources:
+                    self.sources.extend(scoped.sources)
+                latency_ms = int((time.perf_counter() - start) * 1000)
+                try:
+                    await chat_repo.log_tool_call(
+                        farmer_id=self.farmer_id,
+                        request_id=self.request_id,
+                        tool_name=name,
+                        args_json=args,
+                        result_status=status,
+                        latency_ms=latency_ms,
+                        error_text=error_text,
+                    )
+                    await conn.commit()
+                except Exception:
+                    logger.debug("Failed to persist tool log for %s", name)
+        return result
+
+    async def _execute_on_current_conn(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         start = time.perf_counter()
         status = "ok"
         error_text: str | None = None
@@ -276,8 +379,10 @@ class ToolDispatcher:
             return {"plots": plots}
 
         if name in {"get_market_prices", "compare_markets"}:
-            commodity = args.get("commodity")
-            district = args.get("district") or self.settings.default_district
+            plot_repo = getattr(self, "plot_repo", None)
+            plot = await plot_repo.get_selected_plot(self.farmer_id) if plot_repo is not None else None
+            commodity = args.get("commodity") or (plot["crop"] if plot else None)
+            district = args.get("district") or (plot["district"] if plot else self.settings.default_district)
             prices = await self.market_weather_svc.get_prices(
                 district=district,
                 commodity=commodity,
@@ -287,10 +392,33 @@ class ToolDispatcher:
                 self.sources.append(
                     {"name": f"{p['market_name']} ({p['source']})", "date": str(p["price_date"])}
                 )
-            return {"prices": prices}
+            if name == "compare_markets":
+                cfg = await self.plot_repo.get_crop_config(str(commodity).lower()) if commodity else None
+                comm_pct = Decimal(str(cfg["default_commission_pct"])) if cfg else Decimal("0")
+                load_q = Decimal(str(cfg["default_loading_q"])) if cfg else Decimal("25")
+                trans_q = Decimal(str(cfg["default_transport_q"])) if cfg else Decimal("30")
+                ranked = []
+                for p in prices:
+                    modal = Decimal(str(p["modal_price"]))
+                    net_q = modal - (modal * comm_pct / Decimal("100")) - load_q - trans_q
+                    ranked.append(
+                        {
+                            **p,
+                            "distance_km": None,
+                            "transport_cost_q": str(trans_q),
+                            "estimated_take_home_q": str(net_q.quantize(Decimal("0.01"))),
+                        }
+                    )
+                ranked.sort(key=lambda r: (bool(r.get("is_stale")), -Decimal(r["estimated_take_home_q"])))
+                return {"prices": ranked, "district": district}
+            return {"prices": prices, "district": district}
 
         if name == "get_weather":
-            wx = await self.market_weather_svc.get_weather(district=self.settings.default_district)
+            plot = await self.plot_repo.get_selected_plot(self.farmer_id)
+            district = plot["district"] if plot else self.settings.default_district
+            lat = float(plot["lat"]) if plot and plot.get("lat") is not None else self.settings.default_lat
+            lon = float(plot["lon"]) if plot and plot.get("lon") is not None else self.settings.default_lon
+            wx = await self.market_weather_svc.get_weather(district=district, lat=lat, lon=lon)
             snap = wx.get("snapshot")
             if snap:
                 self.sources.append({"name": snap["source"], "date": str(snap["fetched_at"].date())})
@@ -298,23 +426,61 @@ class ToolDispatcher:
 
         if name == "calculate_sell_or_store":
             crop = str(args["crop"]).lower()
+            plot = None
+            if args.get("plot_id"):
+                try:
+                    plot = await self.plot_repo.get_plot(self.farmer_id, UUID(str(args["plot_id"])))
+                except (ValueError, TypeError):
+                    plot = None
+            if plot is None:
+                plot = await self.plot_repo.get_selected_plot(self.farmer_id)
             cfg = await self.plot_repo.get_crop_config(crop)
+            msp_row = await self.market_repo.get_latest_msp(crop) if (cfg and cfg["supports_msp"]) else None
+            plot_matches_crop = plot is not None and plot.get("crop") == crop
+            eligible_cold = (
+                bool(cfg and cfg["supports_cold_storage"])
+                and plot_matches_crop
+                and plot.get("storage_access") == "private_cold_storage"
+            )
+            min_acc = args.get("min_acceptable_take_home_q")
+            if min_acc is None and plot_matches_crop:
+                min_acc = plot.get("min_acceptable_price_q")
+            cash_needed_val = args.get("cash_needed")
+            if cash_needed_val is None and plot_matches_crop:
+                cash_needed_val = plot.get("cash_needed")
             inp = CalculatorInput(
+                plot_id=plot["id"] if plot_matches_crop else None,
                 crop=crop,  # type: ignore[arg-type]
                 quantity_q=Decimal(str(args["quantity_q"])),
                 price_now_q=Decimal(str(args["price_now_q"])),
-                min_acceptable_take_home_q=(
-                    Decimal(str(args["min_acceptable_take_home_q"]))
-                    if args.get("min_acceptable_take_home_q") is not None
+                price_later_low_q=(
+                    Decimal(str(plot["price_later_low_q"]))
+                    if plot_matches_crop and plot.get("price_later_low_q") is not None
                     else None
                 ),
+                price_later_expected_q=(
+                    Decimal(str(plot["price_later_expected_q"]))
+                    if plot_matches_crop and plot.get("price_later_expected_q") is not None
+                    else None
+                ),
+                price_later_high_q=(
+                    Decimal(str(plot["price_later_high_q"]))
+                    if plot_matches_crop and plot.get("price_later_high_q") is not None
+                    else None
+                ),
+                commission_pct=Decimal(str(cfg["default_commission_pct"])) if cfg else Decimal("0"),
+                min_acceptable_take_home_q=Decimal(str(min_acc)) if min_acc is not None else None,
                 storage_rent_q=Decimal(
                     str(args.get("storage_rent_q", cfg["default_storage_rent_q"] if cfg else 0))
                 ),
                 loss_pct=Decimal(str(cfg["default_loss_pct"] if cfg else 5)),
                 loading_weighing_q=Decimal(str(cfg["default_loading_q"] if cfg else 25)),
                 transport_q=Decimal(str(cfg["default_transport_q"] if cfg else 30)),
-                cash_needed=Decimal(str(args["cash_needed"])) if args.get("cash_needed") else None,
+                eligible_private_cold_storage=eligible_cold,
+                cash_needed=Decimal(str(cash_needed_val)) if cash_needed_val is not None else None,
+                cash_by=plot.get("cash_by") if plot_matches_crop else None,
+                msp_price_q=Decimal(str(msp_row["price_per_q"])) if msp_row else None,
+                procurement_open=bool(msp_row["procurement_open"]) if msp_row else False,
             )
             res = calculate_sell_or_store(inp, store_advantage_pct=Decimal(str(self.settings.store_advantage_pct)))
             return res.model_dump(mode="json")
@@ -348,10 +514,13 @@ class ToolDispatcher:
             return {"schemes": matches}
 
         if name == "search_knowledge":
+            plot = await self.plot_repo.get_selected_plot(self.farmer_id)
+            district = plot["district"] if plot else self.settings.default_district
+            crop = args.get("crop") or (plot["crop"] if plot else None)
             res = await self.rag_svc.search(
                 query=str(args["query"]),
-                district=self.settings.default_district,
-                crop=args.get("crop"),
+                district=district,
+                crop=crop,
             )
             for p in res.get("passages", []):
                 self.sources.append(
@@ -371,7 +540,7 @@ class ToolDispatcher:
                     expires_on = date.fromisoformat(str(args["expires_on"]))
                 except ValueError:
                     return {"error": "Invalid expiry date."}
-                if expires_on < date.today():
+                if expires_on < today_ist():
                     return {"error": "Expiry date cannot be in the past."}
             detail: dict[str, Any] = {"note": str(args.get("note", ""))}
             if args.get("amount") is not None:
@@ -397,7 +566,7 @@ class ToolDispatcher:
                 due_on = date.fromisoformat(str(args["due_on"]))
             except (KeyError, ValueError):
                 return {"error": "Invalid reminder date."}
-            if due_on < date.today():
+            if due_on < today_ist():
                 return {"error": "Reminder date cannot be in the past."}
             payload = {"title": str(args["title"])[:160], "due_on": str(args["due_on"])}
             pa = await self.action_svc.prepare(
@@ -430,12 +599,21 @@ class ToolDispatcher:
                         date.fromisoformat(str(args[key]))
                     except ValueError:
                         return {"error": f"Invalid date for {key}."}
+            changes: dict[str, dict[str, Any]] = {}
+            for k, v in args.items():
+                if k == "plot_id":
+                    continue
+                old_v = existing.get(k)
+                if str(old_v) != str(v):
+                    changes[k] = {"old": old_v, "new": v}
+            payload = {**args, "changes": changes}
+            change_summary = ", ".join(f"{k}: {c['old']} -> {c['new']}" for k, c in changes.items()) or "no changes"
             pa = await self.action_svc.prepare(
                 farmer_id=self.farmer_id,
                 action_type="update_plot",
-                payload=args,
-                summary_hi="पुराने और नए खेत विवरण की पुष्टि करें",
-                summary_en="Confirm old vs new plot details",
+                payload=payload,
+                summary_hi=f"खेत विवरण बदलें ({change_summary})",
+                summary_en=f"Confirm plot changes ({change_summary})",
             )
             self.pending_actions.append(pa)
             return {"status": "pending_confirmation", "pending_action_id": str(pa["id"])}

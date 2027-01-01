@@ -265,7 +265,7 @@ async def test_market_chat_tool_requests_live_refresh() -> None:
 
     result = await dispatcher._dispatch("get_market_prices", {"commodity": "potato"})
 
-    assert result == {"prices": []}
+    assert result["prices"] == []
     dispatcher.market_weather_svc.get_prices.assert_awaited_once_with(
         district="Kanpur Dehat",
         commodity="potato",

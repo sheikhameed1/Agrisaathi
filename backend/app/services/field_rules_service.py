@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Literal
 
 from app.core.config import Settings
+from app.core.time import today_ist
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class FieldRuleOutcome:
 
 
 def is_price_stale(price_date: date, stale_days: int, today: date | None = None) -> bool:
-    ref = today or date.today()
+    ref = today or today_ist()
     return (ref - price_date).days > stale_days
 
 
@@ -35,7 +36,7 @@ def is_weather_stale(fetched_at: datetime, stale_hours: int, now: datetime | Non
 def is_bulletin_stale(issue_date: date | None, stale_days: int, today: date | None = None) -> bool:
     if issue_date is None:
         return True
-    ref = today or date.today()
+    ref = today or today_ist()
     return (ref - issue_date).days > stale_days
 
 

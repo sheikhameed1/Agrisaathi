@@ -108,6 +108,13 @@ class CalculatorResult(BaseModel):
     scenarios: list[ScenarioBreakdown]
     procurement: ProcurementBreakdown | None = None
     cash_split: CashNeedSplit | None = None
-    suggested_action: Literal["sell_now", "store", "procurement_msp", "split_sell_and_store", "ask_minimum_price"]
+    suggested_action: Literal[
+        "sell_now",
+        "store",
+        "procurement_msp",
+        "split_sell_and_store",
+        "ask_minimum_price",
+        "need_price_range",
+    ]
     reason_lines: list[str]
     labels: dict[str, str]

@@ -28,7 +28,7 @@ export interface Plot {
   crop: CropType;
   variety?: string | null;
   sowing_date?: string | null;
-  area_ha: string | number;
+  area_ha: string | number | null;
   local_area_unit: "bigha" | "acre" | "hectare";
   local_area_value?: string | number | null;
   bigha_to_ha?: string | number | null;

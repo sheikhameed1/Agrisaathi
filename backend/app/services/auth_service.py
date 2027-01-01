@@ -43,8 +43,12 @@ class AuthService:
         )
 
         # Optional minimal first plot created during self-setup wizard
-        if req.crop is not None and req.area_value is not None:
-            area_ha = convert_to_hectares(req.area_value, req.area_unit, req.bigha_to_ha)
+        if req.crop is not None:
+            area_ha = (
+                convert_to_hectares(req.area_value, req.area_unit, req.bigha_to_ha)
+                if req.area_value is not None
+                else None
+            )
             plot_name = f"{req.crop.capitalize()} Plot"
             await self.plot_repo.create_plot(
                 {
@@ -97,15 +101,10 @@ class AuthService:
             row["locked_until"] = None
 
         if not verify_pin(row["pin_hash"], pin):
-            attempts = int(row.get("failed_attempts", 0)) + 1
-            new_lock = (
-                now + timedelta(minutes=self.settings.pin_lockout_minutes)
-                if attempts >= self.settings.pin_max_failed_attempts
-                else None
-            )
+            new_lock = now + timedelta(minutes=self.settings.pin_lockout_minutes)
             await self.auth_repo.record_failed_login(
                 farmer_id=row["id"],
-                failed_attempts=attempts,
+                max_attempts=self.settings.pin_max_failed_attempts,
                 locked_until=new_lock,
             )
             await self.auth_repo.conn.commit()
@@ -158,7 +157,7 @@ class AuthService:
         constraints = await constraint_repo.list_active(farmer_id)
         outcomes = await outcome_repo.list(farmer_id, limit=200)
         reminders = await decision_repo.list_reminders(farmer_id)
-        chat_history = await chat_repo.list_recent(farmer_id, limit=500)
+        chat_history = await chat_repo.list_all(farmer_id)
         return {
             "farmer": farmer,
             "plots": plots,

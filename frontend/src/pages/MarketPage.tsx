@@ -38,33 +38,52 @@ export const MarketPage: React.FC = () => {
   );
   const [commission, setCommission] = useState("0");
   const [msp, setMsp] = useState("");
+  const [procurementOpen, setProcurementOpen] = useState(false);
   const [cashNeeded, setCashNeeded] = useState("");
   const [eligibleCold, setEligibleCold] = useState(crop === "potato");
   const [calcResult, setCalcResult] = useState<CalculatorResult | null>(null);
   const [calcErr, setCalcErr] = useState<string | null>(null);
 
+  const matchesCalcCrop = (commodity: string, targetCrop: CropType) => {
+    const lower = commodity.toLowerCase();
+    if (targetCrop === "paddy") return lower.includes("paddy") || lower.includes("rice");
+    return lower.includes(targetCrop);
+  };
+
+  const cropPrices = (pricesQuery.data || []).filter((price) => matchesCalcCrop(price.commodity, crop));
+
+  const resetCropDefaults = (nextCrop: CropType) => {
+    setRent(nextCrop === "potato" ? "260" : "45");
+    setLoss(nextCrop === "potato" ? "5" : "2.5");
+    setEligibleCold(nextCrop === "potato");
+    setMsp("");
+    setProcurementOpen(false);
+    setCalcResult(null);
+    setCalcErr(null);
+    setPNow("");
+    setPNowDate("");
+    setSelectedMarket("");
+  };
+
   useEffect(() => {
-    setCrop(selectedPlot?.crop || "wheat");
+    const nextCrop = selectedPlot?.crop || "wheat";
+    setCrop(nextCrop);
     setQty(selectedPlot?.quantity_q ? String(selectedPlot.quantity_q) : "");
     setMinAcceptable(selectedPlot?.min_acceptable_price_q ? String(selectedPlot.min_acceptable_price_q) : "");
     setPLow(selectedPlot?.price_later_low_q ? String(selectedPlot.price_later_low_q) : "");
     setPExp(selectedPlot?.price_later_expected_q ? String(selectedPlot.price_later_expected_q) : "");
     setPHigh(selectedPlot?.price_later_high_q ? String(selectedPlot.price_later_high_q) : "");
-    setPNow("");
-    setPNowDate("");
-    setSelectedMarket("");
+    resetCropDefaults(nextCrop);
   }, [selectedPlot?.id]);
 
   useEffect(() => {
-    const matching = pricesQuery.data?.find((price) =>
-      !commodityFilter || price.commodity.toLowerCase().includes(commodityFilter)
-    );
+    const matching = (pricesQuery.data || []).find((price) => matchesCalcCrop(price.commodity, crop));
     if (matching && !selectedMarket) {
       setSelectedMarket(String(matching.id));
       setPNow(String(matching.modal_price));
       setPNowDate(matching.price_date);
     }
-  }, [pricesQuery.data, commodityFilter, selectedMarket]);
+  }, [pricesQuery.data, crop, selectedMarket]);
 
   const runCalc = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,7 +100,7 @@ export const MarketPage: React.FC = () => {
         loss_pct: Number(loss) || 0,
         commission_pct: Number(commission) || 0,
         msp_price_q: msp ? Number(msp) : null,
-        procurement_open: Boolean(msp),
+        procurement_open: crop !== "potato" && procurementOpen,
         eligible_private_cold_storage: crop === "potato" && eligibleCold,
         min_acceptable_take_home_q: minAcceptable ? Number(minAcceptable) : null,
         cash_needed: cashNeeded ? Number(cashNeeded) : null,
@@ -182,9 +201,7 @@ export const MarketPage: React.FC = () => {
                 onChange={(e) => {
                   const next = e.target.value as CropType;
                   setCrop(next);
-                  setRent(next === "potato" ? "260" : "45");
-                  setLoss(next === "potato" ? "5" : "2.5");
-                  setEligibleCold(next === "potato");
+                  resetCropDefaults(next);
                 }}
                 className="mt-1 w-full rounded-xl border border-soil-800/20 bg-white px-3 py-2 text-sm"
               >
@@ -202,17 +219,20 @@ export const MarketPage: React.FC = () => {
               <select
                 value={selectedMarket}
                 onChange={(e) => {
-                  const market = pricesQuery.data?.find((price) => String(price.id) === e.target.value);
+                  const market = cropPrices.find((price) => String(price.id) === e.target.value);
                   setSelectedMarket(e.target.value);
                   if (market) {
                     setPNow(String(market.modal_price));
                     setPNowDate(market.price_date);
+                  } else {
+                    setPNow("");
+                    setPNowDate("");
                   }
                 }}
                 className="mt-1 w-full rounded-xl border border-soil-800/20 bg-white px-3 py-2 text-sm"
               >
                 <option value="">{language === "hi" ? "मंडी चुनें" : "Choose mandi"}</option>
-                {pricesQuery.data?.map((price) => (
+                {cropPrices.map((price) => (
                   <option key={price.id} value={String(price.id)}>
                     {price.market_name} - ₹{price.modal_price}
                   </option>
@@ -260,6 +280,19 @@ export const MarketPage: React.FC = () => {
               <label className="text-xs font-semibold">{language === "hi" ? "तुरंत नकद चाहिए (₹)" : "Cash needed now (Rs)"}</label>
               <input type="number" value={cashNeeded} onChange={(e) => setCashNeeded(e.target.value)} placeholder="Optional" className="mt-1 w-full rounded-xl border border-soil-800/20 px-3 py-2 text-sm" />
             </div>
+            {crop !== "potato" && (
+              <label className="col-span-2 flex items-center gap-2 self-end pb-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={procurementOpen}
+                  onChange={(e) => setProcurementOpen(e.target.checked)}
+                  className="h-4 w-4 accent-leaf-600"
+                />
+                {language === "hi"
+                  ? "क्या सरकारी खरीद केंद्र खुला है?"
+                  : "Is the MSP procurement centre open?"}
+              </label>
+            )}
             {crop === "potato" && (
               <label className="col-span-2 flex items-center gap-2 self-end pb-2 text-xs font-medium">
                 <input
@@ -302,6 +335,42 @@ export const MarketPage: React.FC = () => {
                   Gross ₹{calcResult.sell_now_gross} − Load ₹{calcResult.sell_now_loading_weighing} − Transport ₹{calcResult.sell_now_transport}
                 </p>
               </div>
+              {(() => {
+                const expSc = calcResult.scenarios.find((s) => s.label === "expected");
+                const nowNet = Number(calcResult.sell_now_net);
+                const laterNet = expSc ? Number(expSc.net_take_home) : null;
+                const diff = laterNet !== null ? laterNet - nowNet : null;
+                return (
+                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-leaf-600/20 bg-leaf-50/40 p-3 text-xs sm:grid-cols-4">
+                    <div>
+                      <p className="text-soil-800/70">{language === "hi" ? "अभी पैसा" : "Money now"}</p>
+                      <p className="font-bold text-soil-900">₹{calcResult.sell_now_net}</p>
+                    </div>
+                    <div>
+                      <p className="text-soil-800/70">{language === "hi" ? "बाद में पैसा" : "Money later"}</p>
+                      <p className="font-bold text-soil-900">{laterNet !== null ? `₹${expSc!.net_take_home}` : "—"}</p>
+                    </div>
+                    <div>
+                      <p className="text-soil-800/70">{language === "hi" ? "अंतर" : "Difference"}</p>
+                      <p className={`font-bold ${diff !== null && diff >= 0 ? "text-leaf-700" : "text-red-700"}`}>
+                        {diff !== null ? `${diff >= 0 ? "+" : ""}₹${diff.toFixed(2)}` : "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-soil-800/70">{language === "hi" ? "जोखिम" : "Risk"}</p>
+                      <p className="font-semibold text-soil-900">
+                        {laterNet !== null
+                          ? language === "hi"
+                            ? "भाव व भंडारण नुकसान का जोखिम"
+                            : "Price & storage loss risk"
+                          : language === "hi"
+                            ? "कम जोखिम (तुरंत नकद)"
+                            : "Lower risk (cash now)"}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="grid gap-2 sm:grid-cols-3">
                 {calcResult.scenarios.map((sc) => (
                   <div key={sc.label} className="rounded-xl border border-soil-800/10 p-3 text-xs">

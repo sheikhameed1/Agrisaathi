@@ -113,6 +113,7 @@ WHERE id = %(plot_id)s AND farmer_id = %(farmer_id)s
 RETURNING id, farmer_id, name, district, lat, lon, crop, variety, sowing_date,
           area_ha, local_area_unit, local_area_value, bigha_to_ha, quantity_q,
           irrigation_type, storage_access, min_acceptable_price_q,
+          price_later_low_q, price_later_expected_q, price_later_high_q,
           cash_needed, cash_by, is_harvested, is_selected, created_at, updated_at;
 
 -- name: delete_plot

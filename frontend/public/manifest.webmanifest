@@ -1,0 +1,16 @@
+{
+  "name": "Agrisaathi (कृषिसाथी)",
+  "short_name": "Agrisaathi",
+  "description": "AI Farm Decision & Market Intelligence Agent",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F2",
+  "theme_color": "#2E7D32",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

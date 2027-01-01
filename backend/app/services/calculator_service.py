@@ -182,35 +182,44 @@ def calculate_sell_or_store(
         and data.later_sale_date > data.cash_by
     )
 
-    if not has_full_range:
-        suggested: Literal[
-            "sell_now", "store", "procurement_msp", "split_sell_and_store", "ask_minimum_price"
-        ] = "ask_minimum_price"
-        reason_lines.append(
-            "Cannot compare storage: enter low, expected and high later prices."
-        )
-    elif cash_split is not None and not later_after_cash_due and cash_split.sell_now_qty_q >= q:
-        suggested: Literal[
-            "sell_now", "store", "procurement_msp", "split_sell_and_store", "ask_minimum_price"
-        ] = "sell_now"
+    suggested: Literal[
+        "sell_now",
+        "store",
+        "procurement_msp",
+        "split_sell_and_store",
+        "ask_minimum_price",
+        "need_price_range",
+    ]
+    if cash_split is not None and not later_after_cash_due and cash_split.sell_now_qty_q >= q:
+        suggested = "sell_now"
         reason_lines.append(
             f"Cash need of Rs {cash_split.cash_needed} requires selling the full {q} q now."
         )
         if not cash_split.covers_full_need:
             reason_lines.append(f"Estimated shortfall: Rs {cash_split.shortfall}.")
+        if not has_full_range:
+            reason_lines.append("Storage cannot be compared until low, expected and high later prices are entered.")
     elif cash_split is not None and cash_split.sell_now_qty_q > 0 and cash_split.remaining_qty_q > 0:
         suggested = "split_sell_and_store"
         reason_lines.append(
             f"Sell at least {cash_split.sell_now_qty_q} q now to cover Rs {cash_split.cash_needed} cash need "
             f"(net Rs {cash_split.net_from_forced_sale})."
         )
-        reason_lines.append(f"Evaluate the remaining {cash_split.remaining_qty_q} q separately for storage.")
+        if not has_full_range:
+            reason_lines.append(
+                f"For the remaining {cash_split.remaining_qty_q} q, storage cannot be compared until low, expected and high later prices are entered."
+            )
+        else:
+            reason_lines.append(f"Evaluate the remaining {cash_split.remaining_qty_q} q separately for storage.")
         if later_after_cash_due:
             reason_lines.append("Money arriving after the cash-needed date is excluded from covering cash need.")
     elif procurement is not None and procurement.net_take_home > sell_now_net:
-        # Compare procurement vs storage if eligible
+        # Compare procurement vs storage if eligible and full price range is available
         if (
-            confidence != "low"
+            has_full_range
+            and low_sc is not None
+            and exp_sc is not None
+            and confidence != "low"
             and min_acceptable is not None
             and low_sc.net_per_q >= min_acceptable
             and exp_sc.net_take_home >= procurement.net_take_home * advantage_multiplier
@@ -226,6 +235,13 @@ def calculate_sell_or_store(
                 f"Open MSP procurement nets Rs {procurement.net_take_home} (Rs {procurement.net_per_q}/q) "
                 f"vs mandi Rs {sell_now_net} (Rs {sell_now_net_per_q}/q)."
             )
+            if not has_full_range:
+                reason_lines.append("Storage cannot be compared until low, expected and high later prices are entered.")
+    elif not has_full_range:
+        suggested = "need_price_range"
+        reason_lines.append(
+            "Storage cannot be compared: enter low, expected and high later prices."
+        )
     elif min_acceptable is None:
         suggested = "ask_minimum_price"
         reason_lines.append(
@@ -237,7 +253,9 @@ def calculate_sell_or_store(
             "Confidence is Low (missing or stale/estimated inputs). Low confidence never recommends storing."
         )
     elif (
-        low_sc.net_per_q >= min_acceptable
+        low_sc is not None
+        and exp_sc is not None
+        and low_sc.net_per_q >= min_acceptable
         and exp_sc.net_take_home >= sell_now_net * advantage_multiplier
     ):
         suggested = "store"
@@ -247,11 +265,11 @@ def calculate_sell_or_store(
         )
     else:
         suggested = "sell_now"
-        if low_sc.net_per_q < min_acceptable:
+        if low_sc is not None and low_sc.net_per_q < min_acceptable:
             reason_lines.append(
                 f"Low scenario (Rs {low_sc.net_per_q}/q) falls below your minimum Rs {min_acceptable}/q."
             )
-        if exp_sc.net_take_home < sell_now_net * advantage_multiplier:
+        if exp_sc is not None and exp_sc.net_take_home < sell_now_net * advantage_multiplier:
             reason_lines.append(
                 f"Expected storage net (Rs {exp_sc.net_take_home}) does not beat sell-now "
                 f"(Rs {sell_now_net}) by the required {store_advantage_pct}% margin."

@@ -203,6 +203,10 @@ export const api = {
     return apiFetch<ChatMessage[]>(`/chat/history?limit=${limit}`);
   },
 
+  getPendingActions(): Promise<PendingAction[]> {
+    return apiFetch<PendingAction[]>("/actions/pending");
+  },
+
   async streamChat(
     params: { message: string; language: Language; plotId?: string; signal?: AbortSignal },
     onEvent: (event: StreamChatEvent) => void

@@ -22,10 +22,14 @@ WHERE id = %(farmer_id)s;
 
 -- name: record_failed_login
 UPDATE farmers
-SET failed_attempts = %(failed_attempts)s,
-    locked_until = %(locked_until)s,
+SET failed_attempts = failed_attempts + 1,
+    locked_until = CASE
+        WHEN failed_attempts + 1 >= %(max_attempts)s THEN %(locked_until)s
+        ELSE locked_until
+    END,
     updated_at = now()
-WHERE id = %(farmer_id)s;
+WHERE id = %(farmer_id)s
+RETURNING failed_attempts, locked_until;
 
 -- name: reset_failed_login
 UPDATE farmers

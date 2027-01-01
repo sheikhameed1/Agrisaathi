@@ -69,9 +69,14 @@ class WeatherRepository:
             await cur.execute(get_query("weather.sql", "insert_weather_snapshot"), payload)
             return await cur.fetchone()
 
-    async def get_latest(self, district: str) -> dict[str, Any] | None:
+    async def get_latest(
+        self, district: str, lat: float | None = None, lon: float | None = None
+    ) -> dict[str, Any] | None:
         async with self.conn.cursor() as cur:
-            await cur.execute(get_query("weather.sql", "get_latest_weather"), {"district": district})
+            await cur.execute(
+                get_query("weather.sql", "get_latest_weather"),
+                {"district": district, "lat": lat, "lon": lon},
+            )
             return await cur.fetchone()
 
 
@@ -349,6 +354,22 @@ class ChatRepository:
             rows = await cur.fetchall()
             rows.reverse()
             return rows
+
+    async def list_all(self, farmer_id: UUID) -> list[dict[str, Any]]:
+        async with self.conn.cursor() as cur:
+            await cur.execute(
+                get_query("chat.sql", "list_all_chat_messages"),
+                {"farmer_id": farmer_id},
+            )
+            return await cur.fetchall()
+
+    async def list_pending_actions(self, farmer_id: UUID) -> list[dict[str, Any]]:
+        async with self.conn.cursor() as cur:
+            await cur.execute(
+                get_query("chat.sql", "list_pending_actions"),
+                {"farmer_id": farmer_id},
+            )
+            return await cur.fetchall()
 
     async def log_tool_call(
         self,

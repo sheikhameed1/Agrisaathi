@@ -39,17 +39,18 @@ class AuthRepository:
             return await cur.fetchone()
 
     async def record_failed_login(
-        self, *, farmer_id: UUID, failed_attempts: int, locked_until: datetime | None
-    ) -> None:
+        self, *, farmer_id: UUID, max_attempts: int, locked_until: datetime
+    ) -> dict[str, Any] | None:
         async with self.conn.cursor() as cur:
             await cur.execute(
                 get_query("auth.sql", "record_failed_login"),
                 {
                     "farmer_id": farmer_id,
-                    "failed_attempts": failed_attempts,
+                    "max_attempts": max_attempts,
                     "locked_until": locked_until,
                 },
             )
+            return await cur.fetchone()
 
     async def reset_failed_login(self, farmer_id: UUID) -> None:
         async with self.conn.cursor() as cur:

@@ -43,7 +43,11 @@ async def create_plot(
 ) -> dict[str, Any]:
     repo = PlotRepository(conn)
     count = await repo.count_plots(session.farmer_id)
-    area_ha = convert_to_hectares(req.area_value, req.area_unit, req.bigha_to_ha)
+    area_ha = (
+        convert_to_hectares(req.area_value, req.area_unit, req.bigha_to_ha)
+        if req.area_value is not None
+        else None
+    )
     plot = await repo.create_plot(
         {
             "farmer_id": session.farmer_id,
@@ -132,6 +136,11 @@ async def update_plot(
             merged["area_ha"] = convert_to_hectares(Decimal(str(area_val)), area_unit, bigha_factor)
             merged["local_area_unit"] = area_unit
             merged["local_area_value"] = area_val
+            merged["bigha_to_ha"] = bigha_factor if area_unit == "bigha" else None
+        elif "area_value" in updates and updates["area_value"] is None:
+            merged["area_ha"] = None
+            merged["local_area_unit"] = area_unit
+            merged["local_area_value"] = None
             merged["bigha_to_ha"] = bigha_factor if area_unit == "bigha" else None
 
     merged["plot_id"] = plot_id

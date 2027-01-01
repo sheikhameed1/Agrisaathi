@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Droplets, RefreshCw, Wind } from "lucide-react";
 import { api } from "../api/endpoints";
 import { Badge, ErrorBanner, LoadingState } from "../components/common/States";
@@ -9,11 +9,23 @@ import { t } from "../i18n/strings";
 
 export const WeatherPage: React.FC = () => {
   const { language, selectedPlot } = useApp();
-  const [refresh, setRefresh] = useState(false);
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
   const wxQuery = useQuery({
-    queryKey: ["weather", selectedPlot?.id, refresh],
-    queryFn: () => api.getWeather(selectedPlot?.id, refresh),
+    queryKey: ["weather", selectedPlot?.id],
+    queryFn: () => api.getWeather(selectedPlot?.id, false),
   });
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const fresh = await api.getWeather(selectedPlot?.id, true);
+      queryClient.setQueryData(["weather", selectedPlot?.id], fresh);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   return (
     <AppShell>
@@ -21,13 +33,11 @@ export const WeatherPage: React.FC = () => {
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold text-soil-900">{t(language, "weatherTile")}</h1>
           <button
-            onClick={() => {
-              setRefresh(true);
-              void wxQuery.refetch();
-            }}
-            className="flex items-center gap-1 rounded-xl border border-soil-800/20 bg-white px-3 py-2 text-xs font-semibold"
+            onClick={() => void handleRefresh()}
+            disabled={refreshing}
+            className="flex items-center gap-1 rounded-xl border border-soil-800/20 bg-white px-3 py-2 text-xs font-semibold disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             {t(language, "refresh")}
           </button>
         </div>

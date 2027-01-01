@@ -70,9 +70,19 @@ export const HomeChatPage: React.FC = () => {
   const [chatErr, setChatErr] = useState<string | null>(null);
   const sendingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => () => abortControllerRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const nearEnd =
@@ -92,6 +102,25 @@ export const HomeChatPage: React.FC = () => {
     queryFn: () => api.getChatHistory(),
     enabled: !!farmer,
   });
+
+  const pendingActionsQuery = useQuery({
+    queryKey: ["pendingActions", farmer?.id],
+    queryFn: () => api.getPendingActions(),
+    enabled: !!farmer,
+  });
+
+  useEffect(() => {
+    if (pendingActionsQuery.data?.length) {
+      setPendingActions((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        const merged = [...prev];
+        for (const a of pendingActionsQuery.data!) {
+          if (!seen.has(a.id)) merged.push(a);
+        }
+        return merged;
+      });
+    }
+  }, [pendingActionsQuery.data]);
 
   useEffect(() => {
     if (!messages.length && !sendingRef.current && chatHistoryQuery.data?.length) {
@@ -133,7 +162,12 @@ export const HomeChatPage: React.FC = () => {
       );
     const typing = new Promise<void>((resolve) => {
       const tick = () => {
+        typingTimerRef.current = null;
         if (controller.signal.aborted) {
+          if (pending) {
+            append(pending);
+            pending = "";
+          }
           resolve();
           return;
         }
@@ -147,57 +181,64 @@ export const HomeChatPage: React.FC = () => {
           resolve();
           return;
         }
-        window.setTimeout(tick, 35);
+        typingTimerRef.current = window.setTimeout(tick, 35);
       };
       tick();
     });
 
     try {
-      await api.streamChat(
-        { message: trimmed, language, plotId: selectedPlot?.id, signal: controller.signal },
-        (event) => {
-          if (event.type === "status") {
-            setStreamStatus(event.text);
-          } else if (event.type === "token") {
-            assistantText += event.text;
-            pending += event.text;
-            setStreamStatus(null);
-          } else if (event.type === "card") {
-            setMessages((prev) =>
-              prev.map((message) =>
-                message.id === assistantId ? { ...message, card: event.card } : message
-              )
-            );
-          } else if (event.type === "pending_action") {
-            setPendingActions((prev) => [...event.actions, ...prev]);
-          } else if (event.type === "meta") {
-            navigateTo = event.navigate_to ?? null;
-            setQuickReplies(event.quick_replies ?? []);
-            setMessages((prev) =>
-              prev.map((message) =>
-                message.id === assistantId
-                  ? {
-                      ...message,
-                      safety_flag: event.safety_flag,
-                      quick_replies: event.quick_replies,
-                      sources: event.sources,
-                      used_fallback: event.used_fallback,
-                    }
-                  : message
-              )
-            );
-          } else if (event.type === "error") {
-            streamError = event.message;
+      try {
+        await api.streamChat(
+          { message: trimmed, language, plotId: selectedPlot?.id, signal: controller.signal },
+          (event) => {
+            if (event.type === "status") {
+              setStreamStatus(event.text);
+            } else if (event.type === "token") {
+              assistantText += event.text;
+              pending += event.text;
+              setStreamStatus(null);
+            } else if (event.type === "card") {
+              setMessages((prev) =>
+                prev.map((message) =>
+                  message.id === assistantId ? { ...message, card: event.card } : message
+                )
+              );
+            } else if (event.type === "pending_action") {
+              setPendingActions((prev) => [...event.actions, ...prev]);
+            } else if (event.type === "meta") {
+              navigateTo = event.navigate_to ?? null;
+              setQuickReplies(event.quick_replies ?? []);
+              setMessages((prev) =>
+                prev.map((message) =>
+                  message.id === assistantId
+                    ? {
+                        ...message,
+                        safety_flag: event.safety_flag,
+                        quick_replies: event.quick_replies,
+                        sources: event.sources,
+                        used_fallback: event.used_fallback,
+                      }
+                    : message
+                )
+              );
+            } else if (event.type === "error") {
+              streamError = event.message;
+            }
           }
-        }
-      );
+        );
+      } finally {
+        finished = true;
+      }
 
-      finished = true;
       await typing;
       if (streamError) throw new Error(streamError);
       if (assistantText) speak(assistantText);
       if (navigateTo) navigate(`/${navigateTo}`);
     } catch (err) {
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
       if (!controller.signal.aborted) {
         setChatErr(err instanceof Error ? err.message : "Could not send message.");
       }
@@ -357,32 +398,59 @@ export const HomeChatPage: React.FC = () => {
           </div>
         ))}
 
-        {pendingActions.map((action) => (
-          <div
-            key={action.id}
-            className="mb-3 rounded-2xl border border-leaf-600/25 bg-leaf-50 p-4"
-          >
-            <p className="text-sm font-bold text-leaf-800">
-              {language === "hi" ? action.summary_hi : action.summary_en}
-            </p>
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => void handleConfirmAction(action.id)}
-                className="touch-target flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-leaf-600 py-2 text-sm font-bold text-white"
-              >
-                <Check className="h-4 w-4" />
-                {t(language, "confirm")}
-              </button>
-              <button
-                onClick={() => void handleCancelAction(action.id)}
-                className="touch-target flex items-center justify-center gap-1 rounded-xl border border-soil-800/20 bg-white px-4 py-2 text-sm font-semibold"
-              >
-                <X className="h-4 w-4" />
-                {t(language, "cancel")}
-              </button>
+        {pendingActions.map((action) => {
+          const isExpired = action.status === "expired" || new Date(action.expires_at).getTime() <= Date.now();
+          const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+          const changes = (action.payload_json as { changes?: Record<string, { old: unknown; new: unknown }> } | undefined)?.changes;
+          return (
+            <div
+              key={action.id}
+              className={`mb-3 rounded-2xl border p-4 ${
+                isExpired ? "border-soil-300 bg-soil-100/80 opacity-80" : "border-leaf-600/25 bg-leaf-50"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-bold text-leaf-800">
+                  {language === "hi" ? action.summary_hi : action.summary_en}
+                </p>
+                {isExpired && (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                    {language === "hi" ? "समय समाप्त" : "Expired"}
+                  </span>
+                )}
+              </div>
+              {changes && Object.keys(changes).length > 0 && (
+                <ul className="mt-2 space-y-1 rounded-xl bg-white/80 p-2.5 text-xs text-soil-800">
+                  {Object.entries(changes).map(([field, diff]) => (
+                    <li key={field} className="flex flex-wrap gap-1.5">
+                      <span className="font-semibold">{field}:</span>
+                      <span className="text-soil-700/70 line-through">{String(diff.old ?? "—")}</span>
+                      <span>→</span>
+                      <span className="font-bold text-leaf-800">{String(diff.new ?? "—")}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-3 flex gap-2">
+                <button
+                  disabled={isExpired || isOffline}
+                  onClick={() => void handleConfirmAction(action.id)}
+                  className="touch-target flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-leaf-600 py-2 text-sm font-bold text-white disabled:opacity-40"
+                >
+                  <Check className="h-4 w-4" />
+                  {t(language, "confirm")}
+                </button>
+                <button
+                  onClick={() => void handleCancelAction(action.id)}
+                  className="touch-target flex items-center justify-center gap-1 rounded-xl border border-soil-800/20 bg-white px-4 py-2 text-sm font-semibold"
+                >
+                  <X className="h-4 w-4" />
+                  {t(language, "cancel")}
+                </button>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         <section
           aria-live="polite"
@@ -451,11 +519,11 @@ export const HomeChatPage: React.FC = () => {
                             : "rounded-tl-md border border-soil-800/10 bg-white text-soil-900 shadow-soft"
                       }`}
                     >
-                      <p className={`whitespace-pre-wrap ${isActiveAssistant && message.content ? "streaming-cursor" : ""}`}>
+                      <div className={`whitespace-pre-wrap ${isActiveAssistant && message.content ? "streaming-cursor" : ""}`}>
                         {message.content
                           ? renderMarkdown(message.content)
                           : (isActiveAssistant ? streamStatus || thinkingLabel : "")}
-                      </p>
+                      </div>
                       {isActiveAssistant && !message.content && !streamStatus && (
                         <span className="inline-flex gap-1 pt-1" aria-label={thinkingLabel}>
                           <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-leaf-600 [animation-delay:-0.3s]" />

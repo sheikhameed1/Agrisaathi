@@ -6,6 +6,8 @@ so the app remains fully functional even when Gemini is unavailable.
 
 import logging
 from datetime import date, datetime, timedelta, timezone
+
+from app.core.time import today_ist
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -109,7 +111,7 @@ class DecisionService:
             else:
                 constraint_notes.append(f"Active constraint: {detail.get('note', ctype)}.")
 
-        today = date.today()
+        today = today_ist()
         commodity_name = crop_cfg["agmarknet_commodity"] if crop_cfg else plot["crop"]
 
         # Branch: Harvested plot -> Sell / Store / Wait / MSP card
@@ -121,7 +123,20 @@ class DecisionService:
                 prices = await self.market_repo.list_latest_prices(
                     district=self.settings.default_district, commodity=commodity_name.split("(")[0]
                 )
-            best_price = max(prices, key=lambda p: p["modal_price"]) if prices else None
+            variety_matched = False
+            best_price = None
+            if prices:
+                plot_variety = (plot.get("variety") or "").strip().lower()
+                if plot_variety:
+                    matching_var = [
+                        p for p in prices
+                        if plot_variety in (p.get("variety") or "").lower()
+                    ]
+                    if matching_var:
+                        best_price = max(matching_var, key=lambda p: p["modal_price"])
+                        variety_matched = True
+                if best_price is None:
+                    best_price = max(prices, key=lambda p: p["modal_price"])
             msp_row = await self.market_repo.get_latest_msp(plot["crop"]) if (crop_cfg and crop_cfg["supports_msp"]) else None
 
             missing: list[str] = []
@@ -135,6 +150,8 @@ class DecisionService:
                     stale_or_est.append(f"mandi price from {best_price['price_date']} (stale)")
                 if best_price.get("is_demo"):
                     stale_or_est.append("DEMO market price")
+                if plot.get("variety") and not variety_matched:
+                    stale_or_est.append("general mandi variety (not variety-specific)")
             if not plot.get("min_acceptable_price_q"):
                 stale_or_est.append("minimum acceptable price not set")
 
@@ -222,6 +239,7 @@ class DecisionService:
                     "procurement_msp": ("MSP सरकारी खरीद तुलना में बेहतर", "MSP procurement looks better"),
                     "split_sell_and_store": ("कुछ हिस्सा अभी बेचें, बाकी रखें", "Sell part now, evaluate rest"),
                     "ask_minimum_price": ("न्यूनतम स्वीकार्य भाव बताएं", "Set your minimum acceptable price"),
+                    "need_price_range": ("बाद के भाव की सीमा दर्ज करें", "Enter later price range"),
                 }
                 title_hi, title_en = titles.get(action, ("निर्णय कार्ड", "Decision card"))
                 reasons.extend(calc_res.reason_lines)
@@ -384,7 +402,7 @@ class DecisionService:
 
         # Inferred constraints only get created when explicitly confirmed by the farmer
         if req.confirm_constraint and req.constraint_type:
-            expires = req.constraint_expires_on or (date.today() + timedelta(days=14))
+            expires = req.constraint_expires_on or (today_ist() + timedelta(days=14))
             created_constraint = await self.constraint_repo.create(
                 farmer_id=farmer_id,
                 plot_id=rec["plot_id"],

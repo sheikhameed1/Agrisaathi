@@ -73,9 +73,20 @@ export const HistoryPage: React.FC = () => {
           {outcomesQuery.data && outcomesQuery.data.length > 0 && (
             <div className="mt-4 space-y-2 text-xs">
               {outcomesQuery.data.map((o) => (
-                <div key={o.id} className="flex flex-wrap justify-between rounded-xl bg-soil-50 px-3 py-2">
-                  <span className="font-semibold">{o.plot_name} · {o.sold_qty_q}q @ ₹{o.actual_price_q}</span>
-                  <span className="font-bold text-leaf-800">Net ₹{o.net_take_home}</span>
+                <div key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-soil-50 px-3 py-2">
+                  <span className="font-semibold">
+                    {o.plot_name} · {o.sold_qty_q}q @ ₹{o.actual_price_q}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    {o.predicted_net_at_advice != null && (
+                      <span className="text-soil-800/70">
+                        {language === "hi" ? "अनुमानित शुद्ध" : "Advised net"}: ₹{o.predicted_net_at_advice}
+                      </span>
+                    )}
+                    <span className="font-bold text-leaf-800">
+                      {language === "hi" ? "असली शुद्ध" : "Actual net"}: ₹{o.net_take_home}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

@@ -15,8 +15,9 @@ from app.api.deps import (
 )
 from app.core.config import Settings, get_settings
 from app.core.exceptions import NotFoundError
+from app.core.time import today_ist
 from app.db.pool import get_db_conn
-from app.repositories.domain_repos import DecisionRepository, KnowledgeRepository, OutcomeRepository
+from app.repositories.domain_repos import ConstraintRepository, DecisionRepository, KnowledgeRepository, MarketRepository, OutcomeRepository
 from app.schemas.decision import (
     CardResponseRequest,
     OutcomeCreateRequest,
@@ -41,14 +42,35 @@ async def get_today_recommendation(
         latest = await DecisionRepository(conn).get_latest(session.farmer_id, target_plot["id"])
         if latest:
             window_end = latest.get("window_end")
-            unexpired = not window_end or date.fromisoformat(str(window_end)) >= date.today()
+            unexpired = not window_end or date.fromisoformat(str(window_end)) >= today_ist()
             plot_unchanged = (
                 not target_plot.get("updated_at")
                 or latest["created_at"] >= target_plot["updated_at"]
             )
-            if unexpired and plot_unchanged:
-                snapshot = latest.get("inputs_snapshot") or {}
-                if snapshot.get("plot_id") == str(target_plot["id"]):
+            snapshot = latest.get("inputs_snapshot") or {}
+            same_plot = snapshot.get("plot_id") == str(target_plot["id"])
+            if unexpired and plot_unchanged and same_plot:
+                # Check if newer mandi prices or changed constraints invalidate the cached card
+                prices = await MarketRepository(conn).list_latest_prices(
+                    district=target_plot["district"], commodity=target_plot["crop"]
+                )
+                newer_price = any(
+                    p.get("fetched_at") and p["fetched_at"] > latest["created_at"]
+                    for p in prices
+                )
+                active_constraints = await ConstraintRepository(conn).list_active(
+                    session.farmer_id, target_plot["id"]
+                )
+                snap_constraints = snapshot.get("active_constraints") or []
+                constraints_changed = (
+                    len(active_constraints) != len(snap_constraints)
+                    or [c["type"] for c in active_constraints] != snap_constraints
+                    or any(
+                        c.get("confirmed_at") and c["confirmed_at"] > latest["created_at"]
+                        for c in active_constraints
+                    )
+                )
+                if not newer_price and not constraints_changed:
                     return latest
     card = await svc.generate_card(session.farmer_id, target_plot["id"])
     await conn.commit()

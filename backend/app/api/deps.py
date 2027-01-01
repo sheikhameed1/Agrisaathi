@@ -59,26 +59,32 @@ def _get_chat_limiter(settings: Settings) -> SlidingWindowRateLimiter:
     return _chat_limiter
 
 
+def _is_trusted_proxy(ip_str: str, settings: Settings) -> bool:
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(
+        ip_obj in ipaddress.ip_network(cidr.strip(), strict=False)
+        for cidr in settings.trusted_proxy_cidrs.split(",")
+        if cidr.strip()
+    )
+
+
 def _real_client_ip(request: Request, settings: Settings) -> str:
     peer = request.client.host if request.client else ""
-    try:
-        peer_ip = ipaddress.ip_address(peer)
-        trusted = any(
-            peer_ip in ipaddress.ip_network(cidr.strip(), strict=False)
-            for cidr in settings.trusted_proxy_cidrs.split(",")
-            if cidr.strip()
-        )
-    except ValueError:
-        trusted = False
-    if trusted:
+    if _is_trusted_proxy(peer, settings):
         forwarded = request.headers.get("X-Forwarded-For", "")
         if forwarded:
-            candidate = forwarded.split(",")[0].strip()
-            try:
-                ipaddress.ip_address(candidate)
-                return candidate
-            except ValueError:
-                pass
+            # Walk from right to left and return the rightmost untrusted IP
+            for raw in reversed(forwarded.split(",")):
+                candidate = raw.strip()
+                try:
+                    ipaddress.ip_address(candidate)
+                except ValueError:
+                    continue
+                if not _is_trusted_proxy(candidate, settings):
+                    return candidate
     return peer or "unknown"
 
 

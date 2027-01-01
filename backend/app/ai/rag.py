@@ -1,6 +1,6 @@
 """RAG chunking and retrieval service over approved pgvector knowledge chunks."""
 
-from datetime import date
+from app.core.time import today_ist
 from typing import Any
 
 from app.ai.base import EmbeddingProvider
@@ -63,7 +63,7 @@ class RagService:
             top_k=self.settings.ai_rag_top_k,
         )
 
-        today = date.today()
+        today = today_ist()
         passages: list[dict[str, Any]] = []
         for row in rows:
             sim = float(row.get("similarity") or 0.0)

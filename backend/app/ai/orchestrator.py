@@ -1,10 +1,14 @@
 """Manual multi-round AI chat orchestrator with SSE streaming, multi-turn memory, & fallback."""
 
+import asyncio
 import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
+
+from psycopg_pool import AsyncConnectionPool
 
 from app.ai.base import LLMProvider
 from app.ai.prompts import build_system_prompt
@@ -117,27 +121,93 @@ class ChatOrchestrator:
         *,
         llm: LLMProvider | None,
         settings: Settings,
-        plot_repo: PlotRepository,
-        chat_repo: ChatRepository,
-        decision_svc: DecisionService,
+        plot_repo: PlotRepository | None = None,
+        chat_repo: ChatRepository | None = None,
+        decision_svc: DecisionService | None = None,
+        pool: AsyncConnectionPool | None = None,
     ) -> None:
         self.llm = llm
         self.settings = settings
         self.plot_repo = plot_repo
         self.chat_repo = chat_repo
         self.decision_svc = decision_svc
+        self.pool = pool
+
+    async def _save_chat_message(
+        self,
+        *,
+        farmer_id: UUID,
+        plot_id: UUID | None,
+        role: str,
+        content: str,
+        safety_flag: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        if self.pool is not None:
+            async with self.pool.connection() as conn:
+                repo = ChatRepository(conn)
+                await repo.insert_message(
+                    farmer_id=farmer_id,
+                    plot_id=plot_id,
+                    role=role,
+                    content=content,
+                    safety_flag=safety_flag,
+                    metadata=metadata,
+                )
+                await conn.commit()
+            return
+        if self.chat_repo is not None:
+            await self.chat_repo.insert_message(
+                farmer_id=farmer_id,
+                plot_id=plot_id,
+                role=role,
+                content=content,
+                safety_flag=safety_flag,
+                metadata=metadata,
+            )
 
     async def _build_context(
         self, *, farmer: dict[str, Any], language: str, message: str, plot_id: UUID | None
     ) -> tuple[str, dict[str, Any] | None, list[Any]]:
+        if self.pool is not None:
+            async with self.pool.connection() as conn:
+                return await self._build_context_with_repos(
+                    farmer=farmer,
+                    language=language,
+                    message=message,
+                    plot_id=plot_id,
+                    plot_repo=PlotRepository(conn),
+                    chat_repo=ChatRepository(conn),
+                )
+        assert self.plot_repo is not None and self.chat_repo is not None
+        return await self._build_context_with_repos(
+            farmer=farmer,
+            language=language,
+            message=message,
+            plot_id=plot_id,
+            plot_repo=self.plot_repo,
+            chat_repo=self.chat_repo,
+        )
+
+    async def _build_context_with_repos(
+        self,
+        *,
+        farmer: dict[str, Any],
+        language: str,
+        message: str,
+        plot_id: UUID | None,
+        plot_repo: PlotRepository,
+        chat_repo: ChatRepository,
+    ) -> tuple[str, dict[str, Any] | None, list[Any]]:
         farmer_id = farmer["id"]
         plot = (
-            await self.plot_repo.get_plot(farmer_id, plot_id)
+            await plot_repo.get_plot(farmer_id, plot_id)
             if plot_id
-            else await self.plot_repo.get_selected_plot(farmer_id)
+            else await plot_repo.get_selected_plot(farmer_id)
         )
+        area_str = f"area={plot['area_ha']} ha" if plot and plot.get("area_ha") is not None else "area unknown"
         plot_summary = (
-            f"{plot['name']} ({plot['crop']}, {plot['district']}, area={plot['area_ha']} ha, harvested={plot['is_harvested']})"
+            f"{plot['name']} ({plot['crop']}, {plot['district']}, {area_str}, harvested={plot['is_harvested']})"
             if plot
             else "No plot selected yet"
         )
@@ -155,8 +225,8 @@ class ChatOrchestrator:
 
         # Include up to 6 prior turns plus the current message.
         history_contents: list[Any] = []
-        if self.llm is not None and hasattr(self.chat_repo, "list_recent") and hasattr(self.llm, "make_model_content"):
-            recent = await self.chat_repo.list_recent(farmer_id, limit=13)
+        if self.llm is not None and hasattr(chat_repo, "list_recent") and hasattr(self.llm, "make_model_content"):
+            recent = await chat_repo.list_recent(farmer_id, limit=13)
             prior = recent[:-1] if recent else []
             turns: list[tuple[dict[str, Any], dict[str, Any]]] = []
             pending_user: dict[str, Any] | None = None
@@ -241,8 +311,10 @@ class ChatOrchestrator:
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield status, streamed tokens, tool results, metadata, and stream errors."""
         farmer_id = farmer["id"]
+        stream_start = time.perf_counter()
+        first_word_logged = False
         if persist_user_message:
-            await self.chat_repo.insert_message(
+            await self._save_chat_message(
                 farmer_id=farmer_id, plot_id=plot_id, role="user", content=message
             )
 
@@ -250,7 +322,7 @@ class ChatOrchestrator:
         safety = check_user_message_safety(message)
         if safety.block_llm:
             reply = safety.reply_hi if language == "hi" else safety.reply_en
-            await self.chat_repo.insert_message(
+            await self._save_chat_message(
                 farmer_id=farmer_id,
                 plot_id=plot_id,
                 role="assistant",
@@ -298,6 +370,12 @@ class ChatOrchestrator:
                         stream_buffer += stream_event.text
                         chunks, stream_buffer = _take_complete_words(stream_buffer)
                         for chunk in chunks:
+                            if not first_word_logged:
+                                first_word_logged = True
+                                logger.info(
+                                    "chat_first_word ttfw_ms=%d",
+                                    int((time.perf_counter() - stream_start) * 1000),
+                                )
                             yield {"type": "token", "text": chunk}
                     if stream_event.result is not None:
                         llm_res = stream_event.result
@@ -333,6 +411,21 @@ class ChatOrchestrator:
                 async for chunk in _yield_word_chunks(final_text, delay_s=word_delay_s):
                     yield {"type": "token", "text": chunk}
 
+        except asyncio.CancelledError:
+            if streamed_parts:
+                partial_text = "".join(streamed_parts).strip()
+                if partial_text:
+                    await asyncio.shield(
+                        self._save_chat_message(
+                            farmer_id=farmer_id,
+                            plot_id=plot_id,
+                            role="assistant",
+                            content=partial_text,
+                            metadata={"sources": dispatcher.sources, "partial": True},
+                        )
+                    )
+            raise
+
         except Exception as exc:
             status_code = getattr(exc, "code", None)
             if not isinstance(status_code, int):
@@ -347,7 +440,7 @@ class ChatOrchestrator:
             if streamed_parts:
                 final_text = "".join(streamed_parts).strip()
                 if final_text:
-                    await self.chat_repo.insert_message(
+                    await self._save_chat_message(
                         farmer_id=farmer_id,
                         plot_id=plot_id,
                         role="assistant",
@@ -368,7 +461,7 @@ class ChatOrchestrator:
         for chunk in chunks:
             yield {"type": "token", "text": chunk}
 
-        await self.chat_repo.insert_message(
+        await self._save_chat_message(
             farmer_id=farmer_id,
             plot_id=plot_id,
             role="assistant",

@@ -76,6 +76,7 @@ Interactive OpenAPI/Swagger docs are served automatically in non-production envi
 | `POST` | `/api/v1/chat` | Session + CSRF | Guarded chat with a streaming Gemini tool loop (≤ 5 rounds) or deterministic fallback card. |
 | `POST` | `/api/v1/chat/stream` | Session + CSRF | SSE chat streams generated text (`token`) and tool status, cards, actions, suggestions, or errors with multi-turn memory. |
 | `POST` | `/api/v1/voice/transcribe` | Session + CSRF | Ephemeral multipart audio STT fallback (RAM only, never saved). |
+| `GET` | `/api/v1/actions/pending` | Session | List unexpired and recently expired pending actions for chat restore. |
 | `POST` | `/api/v1/actions/{id}/confirm` | Session + CSRF | Execute single-use pending action (5-min expiry). |
 | `POST` | `/api/v1/actions/{id}/cancel` | Session + CSRF | Cancel pending action. |
 

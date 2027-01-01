@@ -104,8 +104,8 @@ def test_missing_later_prices_never_get_invented_forecasts() -> None:
     )
     res = calculate_sell_or_store(inp, confidence="low")
     assert res.scenarios == []
-    assert res.suggested_action == "ask_minimum_price"
-    assert "cannot compare storage" in " ".join(res.reason_lines).lower()
+    assert res.suggested_action == "need_price_range"
+    assert "storage cannot be compared" in " ".join(res.reason_lines).lower()
 
 
 def test_low_confidence_never_recommends_store() -> None:

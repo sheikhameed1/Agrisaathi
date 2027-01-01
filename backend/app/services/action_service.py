@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from app.core.config import Settings
+from app.core.time import today_ist
 from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.repositories.domain_repos import ChatRepository, ConstraintRepository, DecisionRepository
 from app.repositories.plot_repo import PlotRepository
@@ -62,6 +63,7 @@ class PendingActionService:
             raise ConflictError(f"Action already {row['status']}.")
         if row["expires_at"] <= datetime.now(timezone.utc):
             await self.chat_repo.mark_pending_action_status(farmer_id, action_id, "expired")
+            await self.chat_repo.conn.commit()
             raise AppError("ACTION_EXPIRED", "This confirmation expired. Please ask again.", status_code=410)
 
         payload = row["payload_json"]
@@ -69,7 +71,7 @@ class PendingActionService:
         result: Any = None
 
         if action_type == "record_constraint":
-            expires_on = date.fromisoformat(str(payload["expires_on"])) if payload.get("expires_on") else date.today() + timedelta(days=14)
+            expires_on = date.fromisoformat(str(payload["expires_on"])) if payload.get("expires_on") else today_ist() + timedelta(days=14)
             result = await self.constraint_repo.create(
                 farmer_id=farmer_id,
                 plot_id=UUID(str(payload["plot_id"])) if payload.get("plot_id") else None,
@@ -137,9 +139,14 @@ class PendingActionService:
             if not existing:
                 raise NotFoundError("Plot not found.")
             updated = {**existing}
-            for key in ("name", "variety", "irrigation_type", "storage_access", "is_harvested"):
+            for key in ("name", "district", "variety", "irrigation_type", "storage_access", "is_harvested"):
                 if key in payload and payload[key] is not None:
                     updated[key] = payload[key]
+            if "crop" in payload and payload["crop"] is not None:
+                crop_val = str(payload["crop"]).lower()
+                if crop_val not in ("wheat", "paddy", "potato"):
+                    raise AppError("INVALID_CROP", f"Unsupported crop: {crop_val}", status_code=400)
+                updated["crop"] = crop_val
             for num_key in (
                 "quantity_q", "min_acceptable_price_q", "cash_needed",
                 "price_later_low_q", "price_later_expected_q", "price_later_high_q",
@@ -151,6 +158,11 @@ class PendingActionService:
                     updated[date_key] = date.fromisoformat(str(payload[date_key]))
             updated["plot_id"] = pid
             result = await self.plot_repo.update_plot(updated)
+            await self.decision_service.generate_card(
+                farmer_id,
+                pid,
+                override_note="Updated after confirmed plot change.",
+            )
         elif action_type == "respond_to_card":
             req = CardResponseRequest.model_validate(payload["response"])
             result = await self.decision_service.respond_to_card(

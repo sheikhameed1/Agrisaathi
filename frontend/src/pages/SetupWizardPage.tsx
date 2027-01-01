@@ -70,13 +70,16 @@ export const SetupWizardPage: React.FC = () => {
       setPhone(digits.slice(-10));
     } else if (step === 3) {
       const lower = text.toLowerCase();
-      if (lower.includes("आलू") || lower.includes("potato")) setCrop("potato");
-      else if (lower.includes("गेह") || lower.includes("wheat")) setCrop("wheat");
-      else if (lower.includes("धान") || lower.includes("rice") || lower.includes("paddy")) setCrop("paddy");
+      if (lower.includes("आलू") || lower.includes("potato") || lower.includes("aloo") || lower.includes("alu")) setCrop("potato");
+      else if (lower.includes("गेह") || lower.includes("गेंह") || lower.includes("wheat") || lower.includes("gehun")) setCrop("wheat");
+      else if (lower.includes("धान") || lower.includes("चावल") || lower.includes("rice") || lower.includes("paddy") || lower.includes("dhan")) setCrop("paddy");
     } else if (step === 4) {
       const hindiNumbers: Record<string, string> = {
-        "दो": "2", "तीन": "3", "चार": "4", "पांच": "5", "छह": "6", "सात": "7",
-        "आठ": "8", "नौ": "9", "दस": "10", "एक": "1",
+        "पचास": "50", "चालीस": "40", "तीस": "30", "पच्चीस": "25", "बीस": "20",
+        "पंद्रह": "15", "बारह": "12", "ग्यारह": "11", "दस": "10", "नौ": "9",
+        "आठ": "8", "सात": "7", "छह": "6", "पांच": "5", "पाँच": "5", "चार": "4",
+        "तीन": "3", "दो": "2", "एक": "1", "आधा": "0.5", "डेढ़": "1.5", "ढाई": "2.5",
+        "सौ": "100",
       };
       const numMatch = normalizedDigits.match(/(\d+(?:\.\d+)?)/);
       if (numMatch) setAreaValue(numMatch[1]);
