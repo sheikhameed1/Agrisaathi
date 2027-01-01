@@ -97,10 +97,15 @@ def register_exception_handlers(app: FastAPI) -> None:
             }
             for err in exc.errors()
         ]
+        summary = (
+            f"{clean_errors[0]['field']}: {clean_errors[0]['msg']}"
+            if clean_errors
+            else "Please check the entered values."
+        )
         return _error_response(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "VALIDATION_ERROR",
-            "Please check the entered values.",
+            summary,
             {"errors": clean_errors},
         )
 

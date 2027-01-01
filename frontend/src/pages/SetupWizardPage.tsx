@@ -123,12 +123,16 @@ export const SetupWizardPage: React.FC = () => {
     }
   };
 
+  const phoneValid = /^[6-9]\d{9}$/.test(phone);
+  const areaNum = Number(areaValue);
+  const areaValid = bighaKind === "unknown" || (Number.isFinite(areaNum) && areaNum > 0 && areaNum <= 500);
+
   const canNext =
     (step === 0 && name.trim().length >= 1) ||
-    (step === 1 && phone.length === 10) ||
+    (step === 1 && phoneValid) ||
     (step === 2 && pin.length === 6) ||
     (step === 3 && crop !== "") ||
-    (step === 4 && (bighaKind === "unknown" || Number(areaValue) > 0));
+    (step === 4 && areaValid && district.trim().length >= 2);
 
   const goNext = () => {
     setSpokenPreview(null);
@@ -233,6 +237,13 @@ export const SetupWizardPage: React.FC = () => {
                 placeholder="9876543210"
                 className="touch-target w-full rounded-2xl border border-soil-200 bg-cream-50 px-4 py-3.5 text-center text-xl font-bold tracking-widest focus:border-leaf-600 focus:bg-white focus:outline-none"
               />
+              {phone.length === 10 && !phoneValid && (
+                <p className="text-center text-xs font-semibold text-red-600">
+                  {language === "hi"
+                    ? "मोबाइल नंबर 6, 7, 8 या 9 से शुरू होना चाहिए।"
+                    : "Mobile number must start with 6, 7, 8, or 9."}
+                </p>
+              )}
               <label className="flex items-center justify-center gap-2 text-xs text-soil-700">
                 <input
                   type="checkbox"

@@ -9,7 +9,7 @@ interface SpeechRecognitionInstance {
   start: () => void;
   stop: () => void;
   onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev?: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
@@ -124,8 +124,12 @@ export function useSpeech(language: Language, rate = 1.0) {
             onTranscript(text);
           }
         };
-        rec.onerror = () => {
+        rec.onerror = (ev) => {
           setListening(false);
+          const code = ev?.error;
+          if (code === "aborted" || code === "no-speech") {
+            return;
+          }
           void startGeminiFallback(onTranscript);
         };
         rec.onend = () => setListening(false);

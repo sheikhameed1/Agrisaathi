@@ -306,7 +306,7 @@ export const HomeChatPage: React.FC = () => {
   const greeting = language === "hi" ? `नमस्ते ${farmer?.name || ""}` : `Hello ${farmer?.name || ""}`;
   const welcomeTitle =
     language === "hi" ? "आज मैं आपकी क्या मदद करूँ?" : "What can I help you with today?";
-  const thinkingLabel = language === "hi" ? "जवाब तैयार कर रहा हूँ..." : "Thinking through your question...";
+  const thinkingLabel = language === "hi" ? "जवाब तैयार कर रही हूँ..." : "Thinking through your question...";
 
   const suggestions = [
     {
@@ -471,7 +471,7 @@ export const HomeChatPage: React.FC = () => {
               </h2>
               <p className="mx-auto mt-2 max-w-md text-center text-sm leading-6 text-soil-800/65">
                 {language === "hi"
-                  ? "मंडी, मौसम, फसल या खेती से जुड़ा कोई भी सवाल पूछें। मैं आपकी भाषा में मदद करूँगा।"
+                  ? "मंडी, मौसम, फसल या खेती से जुड़ा कोई भी सवाल पूछें। मैं आपकी भाषा में मदद करूँगी।"
                   : "Ask me anything about markets, weather, crops, or farming. I’m here to help."}
               </p>
               <div className="mt-7 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -610,7 +610,11 @@ export const HomeChatPage: React.FC = () => {
             <button
               type="button"
               disabled={sending}
-              onClick={() => toggleListening((transcript) => void sendMessage(transcript))}
+              onClick={() =>
+                toggleListening((transcript) =>
+                  setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript))
+                )
+              }
               className={`touch-target flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white transition active:scale-95 disabled:opacity-50 ${
                 listening ? "mic-listening bg-red-600" : "bg-saffron-500 hover:bg-saffron-600"
               }`}

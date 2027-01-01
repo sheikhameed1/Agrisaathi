@@ -108,13 +108,22 @@ def evaluate_field_rules(
         )
     else:
         irr_action = "suitable_to_irrigate"
-        irr_hi = (
-            f"अगले 24 घंटे में भारी बारिश के संकेत नहीं ({rain_24h} mm, {rain_prob_24h}%) — "
-            "फसल अवस्था के अनुसार सिंचाई कर सकते हैं।"
-        )
-        irr_en = (
-            f"Low rain forecast ({rain_24h} mm, {rain_prob_24h}%) — irrigation window is suitable if crop stage needs it."
-        )
+        if rain_24h == 0 and rain_prob_24h == 0:
+            irr_hi = (
+                "अगले 24 घंटे में बारिश की संभावना 0% है (0 mm) — "
+                "फसल अवस्था के अनुसार सिंचाई कर सकते हैं।"
+            )
+            irr_en = (
+                "0% rain chance (0 mm) in the next 24 h — irrigation window is suitable if crop stage needs it."
+            )
+        else:
+            irr_hi = (
+                f"अगले 24 घंटे में बहुत कम बारिश के संकेत हैं ({rain_24h} mm, संभावना {rain_prob_24h}%) — "
+                "फसल अवस्था के अनुसार सिंचाई कर सकते हैं।"
+            )
+            irr_en = (
+                f"Low rain forecast ({rain_24h} mm, {rain_prob_24h}%) — irrigation window is suitable if crop stage needs it."
+            )
 
     # Spray rule (prototype thresholds in config)
     if (
