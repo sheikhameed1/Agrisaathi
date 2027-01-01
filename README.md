@@ -1,124 +1,301 @@
-# Agrisaathi (कृषिसाथी) — AI Farm Decision & Market Intelligence Agent
+# Agrisaathi (कृषिसाथी)
 
-> *"It works out what you'll actually take home, remembers why you said no, and changes its advice."*
+**A farming helper that works out what you will actually take home, and changes its advice when your situation changes.**
 
-Agrisaathi is a production-oriented **Chrome web application** (mobile-first + desktop responsive) designed for farmers in **Kanpur Dehat, Uttar Pradesh**, supporting **wheat, paddy (rice), and potato** in **Hindi (default) and English**.
-
----
-
-## Architecture Overview
-
-- **Frontend (Chrome Web App):** React 18 + TypeScript + Vite + Tailwind CSS + TanStack Query + Browser Web Speech API (`hi-IN` / `en-IN`) with Gemini audio transcription fallback.
-- **Backend:** Python 3.12 + FastAPI + Pydantic v2 + structured JSON logging + uniform error envelope.
-- **Database:** PostgreSQL 16 + `pgvector` (768-dim cosine HNSW) via **`psycopg` v3** with parameterized **raw `.sql` query files** and numbered, advisory-locked SQL migrations.
-- **Auth & Security:** Phone + 6-digit PIN hashed with **Argon2id**, attempt lockout, 30-day **HttpOnly `SameSite=Strict` session cookie** + **CSRF token** (`X-CSRF-Token`), per-IP/user rate limits, and strict `farmer_id` row ownership.
-- **AI Layer:** Modular `LLMProvider` / `EmbeddingProvider` protocols with Gemini (`google-genai`) as default (`gemini-3.8-flash` & `gemini-embedding-2`). Chat uses Gemini tool calls for farmer-specific facts; AGMARKNET prices, Open-Meteo forecasts, and deterministic calculations/rules remain sourced from their respective services rather than being invented by the model. Tool loop (≤ 5 rounds preserving thought signatures), two-step `pending_actions` confirmation (5-min expiry, single-use), and server-side safety guardrails (`108`, `Tele-MANAS 14416`, `KCC 1800-180-1551`).
-- **Infra:** Docker Compose (dev + prod), multi-stage non-root backend image, and **Caddy** automatic HTTPS reverse proxy.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/API.md](docs/API.md) for deep details.
+- [What is this app for?](#what-is-this-app-for)
+- [How it works](#how-it-works)
+- [Set it up on your laptop](#set-it-up-on-your-laptop)
+- [Using the app](#using-the-app)
+- [Problems and fixes](#problems-and-fixes)
+- [For developers](#for-developers)
 
 ---
 
-## Quick Start (Docker Compose — Recommended)
+## What is this app for?
 
-1. Copy environment variables:
-   ```bash
-   cp backend/.env.example backend/.env
-   # Edit backend/.env and add GEMINI_API_KEY and DATA_GOV_API_KEY (optional for rule-based mode)
-   ```
+A farmer often has to answer questions like these:
 
-2. Start PostgreSQL (`pgvector`), FastAPI backend, and Vite frontend:
-   ```bash
-   docker compose up --build
-   ```
+- Should I sell my potatoes today, or keep them in cold storage?
+- Is the government's guaranteed price (MSP) better than the market (mandi) price?
+- Should I water or spray my field today?
+- Is there a government scheme I could use?
 
-3. Run raw SQL migrations and seed `DEMO DATA`:
-   ```bash
-   docker compose exec backend python -m app.db.migrate
-   docker compose exec backend python -m app.db.seed
-   ```
+A higher price later does not always mean more money. Storage rent, spoilage and commission reduce what you keep, and you may need cash now. Agrisaathi takes these into account.
 
-4. Open in Chrome:
-   - App: `http://localhost:5173`
-   - OpenAPI Docs (dev only): `http://localhost:8000/api/docs`
-   - Demo account (non-production only): phone `9999900001`, PIN `123456`
+It is made for farmers in **Kanpur Dehat, Uttar Pradesh**, growing **wheat, paddy or potato**. It works in **Hindi** and **English**, in a web browser on a phone or a computer.
+
+> **This is a prototype.** It starts with made-up **DEMO DATA**. Do not make real money or farming decisions from it without checking with official sources.
 
 ---
 
-## Local Development (Without Docker for Backend)
+## How it works
+
+1. **You describe your farm:** your crop, land size and district.
+2. **The app gives you an advice card.** It shows what to consider doing, the risk involved, how confident it is, and where the information came from.
+3. **You respond:** accept it, ask to be reminded, or reject it and say why. For example, "I need ₹25,000 now" or "My pump is broken".
+4. **The advice changes** to fit your reason. The app remembers that reason for a limited time.
+5. **Later, you can record what you actually sold for**, and compare it with the advice.
+
+You can also ask questions in a chat, by typing or speaking.
+
+### Where the answers come from
+
+| Information | Source |
+|---|---|
+| Money calculations and field rules | Fixed formulas inside the app |
+| Mandi prices | Government data (AGMARKNET), or saved/demo prices |
+| Weather | Open-Meteo, a weather service that is not run by the government |
+| Chat replies | Google's Gemini AI, which uses the information above |
+
+The AI can make mistakes. Check important answers.
+
+---
+
+## Set it up on your laptop
+
+"Localhost" means the app runs on your own laptop and is opened from that same laptop. By default, the Compose ports are published only on `127.0.0.1`, so other devices on your Wi-Fi or office network cannot connect directly.
+
+Allow extra time for the first run, because it downloads several large files.
+
+### What you need
+
+| Item | Needed? | Cost and notes |
+|---|---|---|
+| A Windows, Mac or Linux laptop with internet | Yes | Keep a few GB of disk space free |
+| Google Chrome | Yes | Voice features work best here |
+| Docker Desktop | Yes | Runs all parts of the app for you. Check its licence terms if using it at a company |
+| Gemini API key | For AI chat | A "key" is like a password for an online service |
+| data.gov.in API key | Optional | For live mandi prices |
+
+You do **not** need to install Python, Node.js or a database.
+
+### Step 1: Install Docker Desktop
+
+1. Download it from https://www.docker.com/products/docker-desktop/
+2. Install it, accepting the default choices. On Windows, allow **WSL 2** if asked.
+3. Restart the laptop if asked.
+4. Open Docker Desktop and wait until it says it is running. **Keep it open** whenever you use Agrisaathi.
+
+### Step 2: Get the project folder
+
+Copy the whole project folder to your laptop. If you received a `.zip` file, unzip it first (right-click, then **Extract All**).
+
+Open the folder. You should see `docker-compose.yml`, a folder called `backend` and a folder called `frontend`.
+
+### Step 3: Open a terminal in that folder
+
+A terminal is a window where you type commands.
+
+- **Windows:** open the project folder, click the address bar at the top, type `powershell` and press Enter.
+- **Mac:** open the **Terminal** app, type `cd ` (with a space), drag the project folder into the window and press Enter.
+- **Linux:** right-click inside the folder and choose **Open in Terminal**.
+
+For every command below: copy it, paste it into the terminal and press **Enter**.
+
+### Step 4: Create the settings file
+
+**Windows:**
 
 ```powershell
-# Using Python 3.12
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env
-
-# Ensure PostgreSQL 16+ with pgvector is running and DATABASE_URL matches
-.\.venv\Scripts\python.exe -m app.db.migrate
-.\.venv\Scripts\python.exe -m app.db.seed
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+copy backend\.env.example backend\.env
+notepad backend\.env
 ```
 
-> **Note:** On Windows, if `node` / `npm` is installed locally, run `cd frontend && npm install && npm run dev`. Otherwise run the `frontend` service via `docker compose up frontend`.
+**Mac:**
 
----
-
-## Data Ingestion & Sync Scripts
-
-- **Refresh live AGMARKNET mandi prices & Open-Meteo forecast:**
-  ```bash
-  python -m scripts.sync_external
-  ```
-- **Fallback: Import manually downloaded AGMARKNET CSV:**
-  ```bash
-  python -m scripts.import_agmarknet_csv path/to/agmarknet.csv
-  ```
-- **Ingest approved official advisories into `pgvector`:**
-  1. Place verified official advisory `.txt` files in `backend/knowledge/docs/`.
-  2. Add rows in `backend/knowledge/manifest.csv` and set `approved=yes` (domain allowlist enforced: `*.gov.in`, `*.icar.gov.in`, `*.csauk.ac.in`, `iiwbr.org.in`, `icar-crri.in`).
-  3. Run:
-     ```bash
-     python -m scripts.ingest
-     ```
-
----
-
-## Running Automated Tests
-
-**Backend (pytest):**
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest tests/unit
-```
-
-**Frontend (Vitest + React Testing Library):**
 ```bash
-cd frontend
-npm test
+cp backend/.env.example backend/.env
+open -e backend/.env
 ```
 
+**Linux:**
+
+```bash
+cp backend/.env.example backend/.env
+nano backend/.env
+```
+
+Find these two lines. Put your keys after the `=` sign, with no spaces or quotation marks:
+
+```
+GEMINI_API_KEY=paste_your_gemini_key_here
+DATA_GOV_API_KEY=paste_your_data_gov_key_here
+```
+
+- **Gemini key:** sign in at https://aistudio.google.com/apikey and create an API key.
+- **data.gov.in key:** register at https://data.gov.in and copy the key from your account page.
+
+If you don't have a key, leave that line empty after the `=`. Save the file and close it.
+
+**Never share this file or your keys.**
+
+### Step 5: Start the app
+
+```
+docker compose up --build
+```
+
+Lots of text will scroll past. This is normal. Wait until you see that the backend has started (`Application startup complete`) and the frontend is ready (a line showing `5173`).
+
+**Leave this window open.** Closing it or stopping it stops the app.
+
+### Step 6: Load the sample data (first time only)
+
+Open a **second** terminal in the same folder (repeat Step 3) and run:
+
+```
+docker compose exec backend python -m app.db.seed
+```
+
+### Step 7: Open the app
+
+In Chrome, go to **http://localhost:5173**
+
+Log in with the demo account:
+
+- **Mobile number:** `9999900001`
+- **PIN:** `123456`
+
+You can also create your own account.
+
+### Stopping and starting again
+
+| To do this | Do this |
+|---|---|
+| Stop the app | Click the first terminal and press **Ctrl + C** |
+| Start it next time | Open Docker Desktop, then run `docker compose up` in the project folder |
+| Erase **all** app data and start fresh | Run `docker compose down -v`, then repeat Steps 5 and 6 |
+
 ---
 
-## Production Deployment (HTTPS with Caddy)
+## Using the app
 
-1. Generate a strong secret:
-   ```bash
-   python -c "import secrets; print(secrets.token_urlsafe(48))"
-   ```
-2. Use a URL-safe `POSTGRES_PASSWORD` (for example, generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"` because Compose places it in the database URL). Configure `backend/.env` with a strong `SESSION_SECRET`, exact `CORS_ORIGINS=https://your-domain.com`, and the required API keys. Production Compose forces `APP_ENV=production` and secure cookies.
-3. Deploy:
-   ```bash
-   DOMAIN=your-domain.com POSTGRES_USER=agrisaathi POSTGRES_PASSWORD=STRONG_PASSWORD docker compose -f docker-compose.prod.yml up -d --build
-   docker compose -f docker-compose.prod.yml exec backend python -m app.db.migrate
-   docker compose -f docker-compose.prod.yml exec backend python -m app.db.seed
-   ```
-Caddy automatically provisions Let's Encrypt HTTPS certificates and adds strict security headers. The backend health check uses `/api/v1/ready` (database + pgvector), and the default single worker keeps the process-local rate limiter consistent. Use a shared limiter before scaling to multiple workers or replicas. The production seed creates required crop reference data but removes demo prices, MSP rates, schemes, and weather snapshots. Load verified official MSP/scheme/advisory data before enabling those recommendations; never treat demo estimates as live data.
+### First screen
+
+Choose **Hindi** or **English** (the speaker button reads a sample aloud), then **Continue**. Choose **Log in** or **Create account & add farm**.
+
+Creating an account takes 5 steps: name, mobile number, 6-digit PIN, main crop and land size. You can speak your answers or type them. **Never say your PIN aloud**; tap it in yourself.
+
+"Pucca bigha" and "kachcha bigha" are different land sizes. Pick the one used in your area, or "Not sure".
+
+### The main sections
+
+| Section | What you can do there |
+|---|---|
+| **Home** | See your advice card and chat with the assistant |
+| **Markets** | See mandi prices and use the **Sell vs Store Calculator** |
+| **My Farm** | Add or edit your fields |
+| **Weather** | See the forecast and whether it suits watering or spraying |
+| **History** | See past advice and record actual sales |
+| **Schemes** | See government schemes you may be eligible for |
+| **Profile & Settings** | Change language, text size, speech speed or PIN; download or delete your data |
+
+### Responding to an advice card
+
+- **Accept:** you agree with it.
+- **Reject / Give reason:** pick a reason, then **Save & revise advice** to get a new card.
+- **Remind later:** come back to it another time.
+- **Read aloud:** listen to the card.
+
+### Asking questions
+
+Type in the box, or press the microphone and speak. Try:
+
+- "What is today's mandi price for my crop?"
+- "Should I irrigate my field today?"
+- "What should I expect from today's weather?"
+
+If the assistant wants to change something, such as saving a reminder or editing a field, it asks you first. Press **Yes, save** or **Cancel**. The request expires after 5 minutes.
+
+### Labels you may see
+
+- **DEMO DATA:** made-up sample values, not real ones.
+- **Stale data:** the information is old.
+- **Limited service:** the AI is unavailable, so you get a simpler reply.
+- **Confidence:** how much the app trusts that advice card.
+
+### Emergency numbers
+
+- Poisoning or injury: **108**
+- Emotional distress (Tele-MANAS): **14416**
+- Farming questions (Kisan Call Centre): **1800-180-1551**
 
 ---
 
-## Safety & Verification Notes
+## Problems and fixes
 
-- Verify `GEMINI_MODEL` and `GEMINI_EMBED_MODEL` availability/quotas in Google AI Studio.
-- Verify current UP **MSP rates**, procurement windows, **potato cold-storage subsidy caps**, and helpline numbers (`108`, `Tele-MANAS 14416`, `KCC 1800-180-1551`) on official portals before any real-farmer deployment.
-- **PIN recovery** is intentionally not included in v1 (requires SMS gateway + TRAI DLT registration in India).
+| Problem | What to try |
+|---|---|
+| `docker` is not recognized | Install Docker Desktop, then close and reopen the terminal |
+| "Cannot connect to the Docker daemon" | Open Docker Desktop and wait until it is running |
+| "env file ... .env not found" | Do Step 4. The file must be named `.env`, not `.env.txt` |
+| "port is already allocated" | Another program is using port 5173, 8000 or 5432. Close it (often an installed PostgreSQL) or restart the laptop |
+| The page does not open | Wait a little, check the first terminal is still running, then refresh |
+| Demo login does not work | Run the command in Step 6 |
+| Account is locked | Too many wrong PINs. Wait 15 minutes |
+| Chat says "Limited service" | Check your Gemini key and internet. Your free usage limit may also be used up |
+| Prices look old | See "Update prices and weather" below |
+| Microphone does not work | Use Chrome and allow microphone access |
+| Something else | Run `docker compose logs backend` and send the output to your developer. Check it for private details first |
+
+There is no "forgot PIN" option in this version.
+
+### Update prices and weather
+
+With the app running, in the second terminal:
+
+```
+docker compose exec backend python -m scripts.sync_external
+```
+
+Live prices need the data.gov.in key.
+
+### Privacy
+
+When you run the app as described here, your account and farm data are stored in a database on your laptop. Some information is sent to outside services:
+
+| Service | What may be sent |
+|---|---|
+| Google (AI chat and voice) | Your questions, audio and related farm details |
+| Open-Meteo (weather) | The map coordinates of your field |
+| AGMARKNET / data.gov.in (live prices) | Your district |
+
+If the app is put on an online server, the data is stored on that server instead.
+
+---
+
+## For developers
+
+**Parts:** React + TypeScript frontend (port 5173), FastAPI (Python 3.12) backend (port 8000), PostgreSQL 16 with `pgvector` (port 5432), Gemini for AI. With the default `docker-compose.yml`, database migrations run when the backend service starts. The backend Dockerfile on its own does not run them; use `python -m app.db.migrate`. The default Compose configuration binds all three ports to `127.0.0.1`.
+
+- API docs (development only): http://localhost:8000/api/docs
+- Health check: http://localhost:8000/api/v1/ready
+- More detail: [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md)
+
+**Tests**
+
+```bash
+# Backend (local Python 3.12 environment with test tools installed)
+cd backend
+python -m pytest tests/unit
+
+# Frontend (app running)
+docker compose exec frontend npm test
+```
+
+**Import prices from a CSV file** (app running; put `agmarknet.csv` in the project folder)
+
+```
+docker compose cp agmarknet.csv backend:/tmp/agmarknet.csv
+docker compose exec backend python -m scripts.import_agmarknet_csv /tmp/agmarknet.csv
+```
+
+**Add official advisories:** put verified `.txt` files in `backend/knowledge/docs/` and list them in `backend/knowledge/manifest.csv` with `approved=yes` (official domains only). Then run:
+
+```
+docker compose exec backend python -m scripts.ingest
+```
+
+**Production:** this README covers local setup only. The project does not currently include a production deployment configuration.
+
+Before real farmers use it, verify MSP rates, procurement dates, subsidy limits, scheme details and helpline numbers on official portals, and replace all demo data.
