@@ -6,12 +6,16 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from google.genai import errors
+from requests import Response
 
 from app.ai.base import LLMResult, LLMStreamEvent, ToolCallRequest
+from app.ai.gemini_provider import GeminiProvider
 from app.ai.orchestrator import ChatOrchestrator
 from app.ai.rag import chunk_text_by_words
 from app.ai.tools import TOOL_DECLARATIONS, ToolDispatcher
 from app.core.config import Settings, get_settings
+from app.core.exceptions import ExternalServiceError
 from app.main import create_app
 
 
@@ -271,6 +275,38 @@ async def test_market_chat_tool_requests_live_refresh() -> None:
         commodity="potato",
         refresh=True,
     )
+
+
+@pytest.mark.parametrize(
+    "failure_kind",
+    ["timeout", "gateway_timeout"],
+)
+async def test_gemini_transcription_failures_return_external_service_error(
+    failure_kind: str,
+) -> None:
+    if failure_kind == "timeout":
+        upstream_error: Exception = TimeoutError("request timed out")
+    else:
+        response = Response()
+        response.status_code = 504
+        response._content = b'{"error":{"message":"deadline exceeded"}}'
+        upstream_error = errors.ServerError(504, response)
+
+    def fail_generate_content(**_kwargs: object) -> None:
+        raise upstream_error
+
+    provider = object.__new__(GeminiProvider)
+    provider.settings = Settings(gemini_timeout_seconds=1)
+    provider.client = SimpleNamespace(
+        models=SimpleNamespace(generate_content=fail_generate_content)
+    )
+
+    with pytest.raises(ExternalServiceError, match="temporarily unavailable"):
+        await provider.transcribe_audio(
+            audio_bytes=b"audio",
+            mime_type="audio/webm",
+            language="en",
+        )
 
 
 async def test_api_routes_registered_and_unauth_blocked(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -14,10 +14,11 @@ from typing import Any
 from fastapi.encoders import jsonable_encoder
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from app.ai.base import LLMResult, LLMStreamEvent, ToolCallRequest
 from app.core.config import Settings
+from app.core.exceptions import ExternalServiceError
 
 logger = logging.getLogger("agrisaathi.ai.gemini")
 
@@ -244,7 +245,24 @@ class GeminiProvider:
             )
             return (getattr(resp, "text", None) or "").strip()
 
-        return await asyncio.wait_for(
-            asyncio.to_thread(_transcribe),
-            timeout=self.settings.gemini_timeout_seconds,
-        )
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(_transcribe),
+                timeout=self.settings.gemini_timeout_seconds,
+            )
+        except TimeoutError as exc:
+            logger.warning(
+                "Gemini audio transcription timed out after %.1f seconds",
+                self.settings.gemini_timeout_seconds,
+            )
+            raise ExternalServiceError(
+                "Voice transcription is temporarily unavailable. Please try again."
+            ) from exc
+        except errors.APIError as exc:
+            logger.warning(
+                "Gemini audio transcription failed (%s)",
+                type(exc).__name__,
+            )
+            raise ExternalServiceError(
+                "Voice transcription is temporarily unavailable. Please try again."
+            ) from exc
