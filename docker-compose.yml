@@ -27,6 +27,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-agrisaathi}:${POSTGRES_PASSWORD:-agrisaathi_dev}@db:5432/${POSTGRES_DB:-agrisaathi}
       APP_ENV: development
       COOKIE_SECURE: "false"
+      PORT: "8000"
     ports:
       - "8000:8000"
     depends_on:
