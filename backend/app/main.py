@@ -64,6 +64,7 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def request_context_and_headers(request: Request, call_next) -> Response:
         req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        request.state.request_id = req_id
         token = request_id_ctx.set(req_id)
         start = time.perf_counter()
         try:

@@ -64,15 +64,18 @@ def _error_response(
     code: str,
     message: str,
     details: dict[str, Any] | None = None,
+    request_id: str | None = None,
 ) -> JSONResponse:
+    correlation_id = request_id if request_id is not None else request_id_ctx.get()
     return JSONResponse(
         status_code=status_code,
         content={
             "code": code,
             "message": message,
             "details": details or {},
-            "request_id": request_id_ctx.get(),
+            "request_id": correlation_id,
         },
+        headers={"X-Request-ID": correlation_id},
     )
 
 
@@ -110,10 +113,16 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(Exception)
-    async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled server error: %s", exc)
-        return _error_response(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "INTERNAL_ERROR",
-            "Something went wrong on the server. Please try again.",
-        )
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", request_id_ctx.get())
+        token = request_id_ctx.set(request_id)
+        try:
+            logger.exception("Unhandled server error: %s", exc)
+            return _error_response(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Something went wrong on the server. Please try again.",
+                request_id=request_id,
+            )
+        finally:
+            request_id_ctx.reset(token)

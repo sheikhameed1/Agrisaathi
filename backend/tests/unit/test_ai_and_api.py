@@ -346,3 +346,26 @@ async def test_api_routes_registered_and_unauth_blocked(monkeypatch: pytest.Monk
         assert resp.status_code == 401
         assert resp.json()["code"] == "UNAUTHORIZED"
     get_settings.cache_clear()
+
+
+async def test_unhandled_api_error_preserves_request_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "test")
+    get_settings.cache_clear()
+    app = create_app()
+
+    @app.get("/test-unhandled-error")
+    async def raise_unhandled_error() -> None:
+        raise RuntimeError("test exception")
+
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    request_id = "signup-diagnostic-test"
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(
+            "/test-unhandled-error",
+            headers={"X-Request-ID": request_id},
+        )
+
+    assert response.status_code == 500
+    assert response.json()["request_id"] == request_id
+    assert response.headers["X-Request-ID"] == request_id
+    get_settings.cache_clear()
