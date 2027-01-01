@@ -53,7 +53,7 @@ The AI can make mistakes. Check important answers.
 
 ## Set it up on your laptop
 
-"Localhost" means the app runs on your own laptop and is opened from that same laptop. By default, the Compose ports are published only on `127.0.0.1`, so other devices on your Wi-Fi or office network cannot connect directly.
+"Localhost" means the app runs on your own laptop and is opened from that same laptop. The default Compose configuration publishes ports on all host network interfaces. This does not deploy the app to the public internet by itself, but other devices on your Wi-Fi or office network may be able to connect, depending on your firewall and network settings. Use this setup only on a trusted network; in particular, do not expose the development database to an untrusted network.
 
 Allow extra time for the first run, because it downloads several large files.
 
@@ -266,7 +266,7 @@ If the app is put on an online server, the data is stored on that server instead
 
 ## For developers
 
-**Parts:** React + TypeScript frontend (port 5173), FastAPI (Python 3.12) backend (port 8000), PostgreSQL 16 with `pgvector` (port 5432), Gemini for AI. With the default `docker-compose.yml`, database migrations run when the backend service starts. The backend Dockerfile on its own does not run them; use `python -m app.db.migrate`. The default Compose configuration binds all three ports to `127.0.0.1`.
+**Parts:** React + TypeScript frontend (port 5173), FastAPI (Python 3.12) backend (port 8000), PostgreSQL 16 with `pgvector` (port 5432), Gemini for AI. With the default `docker-compose.yml`, database migrations run when the backend service starts. The backend Dockerfile on its own does not run them; use `python -m app.db.migrate`. The default Compose port mappings publish all three ports on all host network interfaces.
 
 - API docs (development only): http://localhost:8000/api/docs
 - Health check: http://localhost:8000/api/v1/ready
