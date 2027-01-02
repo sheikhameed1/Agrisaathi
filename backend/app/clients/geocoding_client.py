@@ -124,30 +124,46 @@ async def search_place_nominatim(
 ) -> dict[str, Any] | None:
     """Free OpenStreetMap Nominatim geocoding fallback (no API key required)."""
     query = f"{place_name}, {district}, India" if district else f"{place_name}, India"
-    params: dict[str, Any] = {
-        "q": query,
-        "format": "json",
-        "limit": 1,
-        "countrycodes": "in",
-    }
-    if bias_lat is not None and bias_lon is not None:
-        params["viewbox"] = f"{bias_lon - 0.5},{bias_lat + 0.5},{bias_lon + 0.5},{bias_lat - 0.5}"
-
     headers = {"User-Agent": "Agrisaathi/1.0 (agricultural-assistant)"}
-    try:
-        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-            response = await client.get(
-                "https://nominatim.openstreetmap.org/search",
-                params=params,
-                headers=headers,
-            )
-            response.raise_for_status()
-            results = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("Nominatim place lookup failed (%s)", type(exc).__name__)
-        raise ExternalServiceError("Place lookup is temporarily unavailable.") from exc
 
-    if not isinstance(results, list) or not results:
+    async def _query(extra_params: dict[str, Any]) -> list[Any] | None:
+        params: dict[str, Any] = {
+            "q": query,
+            "format": "json",
+            "limit": 1,
+            "countrycodes": "in",
+            **extra_params,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                response = await client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params=params,
+                    headers=headers,
+                )
+                response.raise_for_status()
+                data = response.json()
+                return data if isinstance(data, list) and data else None
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Nominatim place lookup failed (%s)", type(exc).__name__)
+            raise ExternalServiceError("Place lookup is temporarily unavailable.") from exc
+
+    results: list[Any] | None = None
+    if bias_lat is not None and bias_lon is not None:
+        for delta in (0.15, 0.45):
+            results = await _query(
+                {
+                    "viewbox": f"{bias_lon - delta},{bias_lat + delta},{bias_lon + delta},{bias_lat - delta}",
+                    "bounded": 1,
+                }
+            )
+            if results:
+                break
+
+    if not results:
+        results = await _query({})
+
+    if not results:
         return None
 
     result = results[0]

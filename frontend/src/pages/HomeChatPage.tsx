@@ -159,6 +159,7 @@ export const HomeChatPage: React.FC = () => {
     sendingRef.current = true;
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    const requestTimeout = window.setTimeout(() => controller.abort(), 40000);
     const assistantId = `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const userMessageId = existingUserMessageId ?? `user-${assistantId}`;
     setChatErr(null);
@@ -283,12 +284,21 @@ export const HomeChatPage: React.FC = () => {
       if (streamError) throw new Error(streamError);
       if (requestLocation && !activeCoords) {
         try {
-          retryCoords = await getCurrentLocation();
+          retryCoords = await getCurrentLocation(6000);
           setDeviceCoords(retryCoords);
           setMessages((prev) => prev.filter((message) => message.id !== assistantId));
         } catch {
+          const fallbackMsg =
+            language === "hi"
+              ? "माफ़ कीजिए, आपके फोन की लाइव लोकेशन समय पर नहीं मिल सकी (शायद GPS अनुमति बंद है)। कृपया ब्राउज़र में लोकेशन की अनुमति दें या ऊपर 'मेरा लाइव GPS' बटन दबाएँ।"
+              : "Sorry, I couldn't get your live phone GPS in time (permission may be blocked). Please allow location access in your browser or tap 'Share live GPS' above.";
+          setMessages((prev) =>
+            prev.map((message) =>
+              message.id === assistantId ? { ...message, content: fallbackMsg } : message
+            )
+          );
           setChatErr(t(language, "locationPermissionError"));
-          if (assistantText) speak(assistantText);
+          speak(fallbackMsg);
         }
       } else {
         if (assistantText) speak(stripMarkdown(assistantText));
@@ -315,6 +325,7 @@ export const HomeChatPage: React.FC = () => {
         );
       }
     } finally {
+      window.clearTimeout(requestTimeout);
       if (abortControllerRef.current === controller) abortControllerRef.current = null;
       sendingRef.current = false;
       setSending(false);
