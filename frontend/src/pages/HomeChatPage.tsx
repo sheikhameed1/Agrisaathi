@@ -58,8 +58,17 @@ const renderMarkdown = (text: string) =>
 
 export const HomeChatPage: React.FC = () => {
   const { farmer, language, speechSpeed, selectedPlot, refreshPlots } = useApp();
-  const { listening, speaking, heardText, error: speechErr, speak, stopSpeaking, toggleListening } =
-    useSpeech(language, speechSpeed);
+  const {
+    listening,
+    transcribing,
+    speaking,
+    heardText,
+    error: speechErr,
+    speak,
+    stopSpeaking,
+    toggleListening,
+    stopAndTranscribe,
+  } = useSpeech(language, speechSpeed);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -730,14 +739,24 @@ export const HomeChatPage: React.FC = () => {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void sendMessage(inputText);
+            void (async () => {
+              let finalMsg = inputText.trim();
+              if (listening) {
+                const spoken = (await stopAndTranscribe()).trim();
+                finalMsg = [finalMsg, spoken].filter(Boolean).join(" ").trim();
+              }
+              if (finalMsg) {
+                setInputText("");
+                void sendMessage(finalMsg);
+              }
+            })();
           }}
           className="sticky bottom-2 z-10 rounded-[1.6rem] border border-soil-800/10 bg-white/95 p-2.5 shadow-card backdrop-blur-md"
         >
           <div className="flex items-end gap-2">
             <button
               type="button"
-              disabled={sending}
+              disabled={sending || transcribing}
               onClick={() =>
                 toggleListening((transcript) =>
                   setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript))
@@ -761,7 +780,7 @@ export const HomeChatPage: React.FC = () => {
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
-                  void sendMessage(inputText);
+                  event.currentTarget.form?.requestSubmit();
                 }
               }}
               placeholder={t(language, "askPlaceholder")}
@@ -779,12 +798,18 @@ export const HomeChatPage: React.FC = () => {
             ) : (
               <button
                 type="submit"
-                disabled={!inputText.trim()}
+                disabled={transcribing || (!inputText.trim() && !listening)}
                 className="touch-target flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-leaf-600 px-3 text-white transition hover:bg-leaf-700 disabled:bg-soil-100 disabled:text-soil-800/35"
                 aria-label={t(language, "send")}
               >
                 <ArrowUp className="h-5 w-5" />
-                <span className="text-sm font-semibold">{t(language, "send")}</span>
+                <span className="text-sm font-semibold">
+                  {transcribing
+                    ? language === "hi"
+                      ? "लिख रहे हैं..."
+                      : "Transcribing..."
+                    : t(language, "send")}
+                </span>
               </button>
             )}
           </div>
@@ -793,11 +818,17 @@ export const HomeChatPage: React.FC = () => {
               ? language === "hi"
                 ? "जवाब तैयार हो रहा है · रोकने के लिए बटन दबाएं"
                 : "A reply is being generated · tap stop to cancel"
-              : listening
-                ? t(language, "listening")
-                : language === "hi"
-                  ? "AI से सलाह लें · ज़रूरी फैसलों में आधिकारिक जानकारी भी जांचें"
-                  : "AI guidance · verify important decisions with official sources"}
+              : transcribing
+                ? language === "hi"
+                  ? "आवाज़ को टेक्स्ट में बदला जा रहा है..."
+                  : "Transcribing your voice before sending..."
+                : listening
+                  ? language === "hi"
+                    ? "माइक चालू है · बंद करने के लिए माइक दबाएं या सीधे भेजें"
+                    : "Mic is on · tap mic to stop or tap Send to transcribe & send"
+                  : language === "hi"
+                    ? "AI से सलाह लें · ज़रूरी फैसलों में आधिकारिक जानकारी भी जांचें"
+                    : "AI guidance · verify important decisions with official sources"}
           </p>
         </form>
       </div>

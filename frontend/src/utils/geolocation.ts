@@ -30,7 +30,7 @@ export function getCurrentLocation(timeoutMs = 8000): Promise<Coordinates> {
         window.clearTimeout(timer);
         reject(err);
       },
-      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30000 }
     );
   });
 }
