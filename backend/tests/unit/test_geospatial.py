@@ -263,3 +263,74 @@ async def test_dispatcher_requests_device_gps_and_falls_back_to_rss_news(
     news = await dispatcher.execute("search_latest_news", {"query": "Kanpur Dehat"})
     assert "Kanpur Dehat mandi update" in news["summary"]
     assert any(s.get("url") == "https://news.google.com/rss/articles/example" for s in dispatcher.sources)
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_uses_nominatim_and_osrm_without_geoapify_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_queries: list[dict[str, object]] = []
+
+    class FakePlotRepo:
+        async def get_selected_plot(self, _farmer_id: object) -> dict[str, object]:
+            return {"lat": 26.38, "lon": 79.95, "district": "Kanpur Dehat", "location_accuracy": "approximate"}
+
+    class FakeChatRepo:
+        async def log_tool_call(self, **_kwargs: object) -> None:
+            pass
+
+    class FakeNominatimResponse:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> list[dict[str, object]]:
+            return [{"lat": "28.3947", "lon": "79.4569", "display_name": "Phoenix United, Bareilly, India"}]
+
+    class FakeOsrmResponse:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict[str, object]:
+            return {"routes": [{"distance": 6600, "duration": 420}]}
+
+    class FakeAsyncClient:
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            pass
+
+        async def get(self, url: str, *, params: dict[str, object], headers: dict[str, str]) -> object:
+            observed_queries.append({"url": url, "params": params})
+            if "nominatim" in url:
+                return FakeNominatimResponse()
+            return FakeOsrmResponse()
+
+    monkeypatch.setattr(geocoding_client.httpx, "AsyncClient", lambda **_kwargs: FakeAsyncClient())
+
+    dispatcher = ToolDispatcher(
+        farmer_id=uuid4(),
+        request_id="req-3",
+        plot_repo=FakePlotRepo(),  # type: ignore[arg-type]
+        market_repo=SimpleNamespace(),  # type: ignore[arg-type]
+        decision_repo=SimpleNamespace(),  # type: ignore[arg-type]
+        constraint_repo=SimpleNamespace(),  # type: ignore[arg-type]
+        chat_repo=FakeChatRepo(),  # type: ignore[arg-type]
+        market_weather_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        decision_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        action_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        rag_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        settings=Settings(geoapify_api_key=""),
+        device_location=(28.3600, 79.4306),
+        llm=None,
+    )
+
+    dist = await dispatcher.execute("get_distance_from_farm", {"place_name": "Phoenix Mall Bareilly"})
+    assert dist["origin_type"] == "device_gps"
+    assert dist["distance_km"] == 6.6
+    assert dist["duration_min"] == 7
+    assert dist["distance_type"] == "road distance (driving)"
+    # Verify Kanpur Dehat was NOT forced onto the Bareilly live-GPS query
+    nom_params = observed_queries[0]["params"]
+    assert isinstance(nom_params, dict)
+    assert "Kanpur Dehat" not in str(nom_params["q"])

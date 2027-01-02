@@ -18,7 +18,11 @@ from uuid import UUID
 from psycopg_pool import AsyncConnectionPool
 
 from app.ai.rag import RagService
-from app.clients.geocoding_client import GeoapifyGeocodingClient
+from app.clients.geocoding_client import (
+    GeoapifyGeocodingClient,
+    get_osrm_road_route,
+    search_place_nominatim,
+)
 from app.clients.news_client import fetch_google_news_rss
 from app.core.config import Settings
 from app.core.time import today_ist
@@ -493,27 +497,52 @@ class ToolDispatcher:
             place_name = str(args.get("place_name") or "").strip()
             if not place_name or len(place_name) > 120:
                 return {"error": "Provide a destination name up to 120 characters."}
-            if not self.settings.geoapify_api_key.strip():
-                logger.warning("Farm distance lookup requested without GEOAPIFY_API_KEY")
-                return {
-                    "error": "Named-place distance lookup is not configured. Do not estimate a distance."
-                }
 
-            district = str(plot["district"]) if plot else self.settings.default_district
-            geocoder = GeoapifyGeocodingClient(self.settings.geoapify_api_key)
-            destination = await geocoder.search_place(place_name, district)
+            # Do not force the saved farm's district onto live device GPS queries (farmer may be in another city).
+            district = "" if use_device else (str(plot["district"]) if plot else self.settings.default_district)
+            destination: dict[str, Any] | None = None
+            used_provider = "OpenStreetMap Nominatim & OSRM"
+
+            if self.settings.geoapify_api_key.strip():
+                geocoder = GeoapifyGeocodingClient(self.settings.geoapify_api_key)
+                try:
+                    destination = await geocoder.search_place(place_name, district or self.settings.default_district)
+                    if destination is not None:
+                        used_provider = "Geoapify; © OpenStreetMap contributors"
+                except Exception as exc:
+                    logger.warning("Geoapify search failed (%s); falling back to Nominatim", type(exc).__name__)
+
+            if destination is None:
+                destination = await search_place_nominatim(
+                    place_name,
+                    district,
+                    bias_lat=origin_lat if use_device else None,
+                    bias_lon=origin_lon if use_device else None,
+                )
+                if destination is None and district:
+                    destination = await search_place_nominatim(place_name, "")
+
             if destination is None:
                 return {"error": "The destination could not be found. Ask for a more specific place name."}
 
-            route = await geocoder.get_road_route(
-                origin_lat,
-                origin_lon,
-                destination["lat"],
-                destination["lon"],
-            )
+            route: dict[str, Any] | None = None
+            if self.settings.geoapify_api_key.strip():
+                route = await GeoapifyGeocodingClient(self.settings.geoapify_api_key).get_road_route(
+                    origin_lat,
+                    origin_lon,
+                    destination["lat"],
+                    destination["lon"],
+                )
+            if route is None:
+                route = await get_osrm_road_route(
+                    origin_lat,
+                    origin_lon,
+                    destination["lat"],
+                    destination["lon"],
+                )
+
             self.sources.extend(
                 [
-                    {"name": "Geoapify geocoding & routing", "url": "https://www.geoapify.com/"},
                     {
                         "name": "© OpenStreetMap contributors",
                         "url": "https://www.openstreetmap.org/copyright",
@@ -548,7 +577,7 @@ class ToolDispatcher:
                 "duration_min": duration_min,
                 "distance_type": distance_type,
                 "farm_location_accuracy": location_accuracy,
-                "geocoding_attribution": "Geoapify; © OpenStreetMap contributors",
+                "geocoding_attribution": used_provider,
             }
 
         if name == "open_google_maps":
