@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Check, HelpCircle, Mic, MicOff, Pencil, RotateCcw, Volume2 } from "lucide-react";
+import { ArrowLeft, Check, HelpCircle, MapPin, Mic, MicOff, Pencil, RotateCcw, Volume2 } from "lucide-react";
 import { api } from "../api/endpoints";
 import { LargePinKeypad } from "../components/auth/LargePinKeypad";
 import {
@@ -15,6 +15,7 @@ import { useApp } from "../context/AppContext";
 import { useSpeech } from "../hooks/useSpeech";
 import { t } from "../i18n/strings";
 import type { CropType } from "../types/api";
+import { getCurrentLocation, type Coordinates } from "../utils/geolocation";
 
 const TOTAL_STEPS = 5;
 
@@ -31,6 +32,9 @@ export const SetupWizardPage: React.FC = () => {
   const [bighaKind, setBighaKind] = useState<"pucca" | "kachcha" | "unknown">("unknown");
   const [areaValue, setAreaValue] = useState("");
   const [district, setDistrict] = useState("Kanpur Dehat");
+  const [location, setLocation] = useState<Coordinates | null>(null);
+  const [locationMessage, setLocationMessage] = useState<string | null>(null);
+  const [locationBusy, setLocationBusy] = useState(false);
   const [helperMode, setHelperMode] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [spokenPreview, setSpokenPreview] = useState<string | null>(null);
@@ -55,6 +59,19 @@ export const SetupWizardPage: React.FC = () => {
         ];
 
   const bighaFactor = bighaKind === "kachcha" ? 0.084 : 0.253;
+
+  const captureLocation = async () => {
+    setLocationBusy(true);
+    setLocationMessage(null);
+    try {
+      setLocation(await getCurrentLocation());
+      setLocationMessage(t(language, "locationSaved"));
+    } catch {
+      setLocationMessage(t(language, "locationPermissionError"));
+    } finally {
+      setLocationBusy(false);
+    }
+  };
 
   const handleVoiceResult = (text: string) => {
     setSpokenPreview(text);
@@ -101,18 +118,16 @@ export const SetupWizardPage: React.FC = () => {
         phone,
         pin,
         language,
+        crop: crop || undefined,
+        district: district.trim() || "Kanpur Dehat",
         ...(bighaKind === "unknown"
-            ? {
-                crop: crop || undefined,
-                district: district.trim() || "Kanpur Dehat",
-              }
+          ? {}
           : {
-                crop: crop || undefined,
               area_value: Number(areaValue),
               area_unit: "bigha",
               bigha_to_ha: bighaFactor,
-              district: district.trim() || "Kanpur Dehat",
             }),
+        ...(location ? { lat: location.lat, lon: location.lon } : {}),
       });
       setSessionFarmer(res.farmer);
       navigate("/");
@@ -388,6 +403,27 @@ export const SetupWizardPage: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              <div className="rounded-2xl border border-leaf-600/20 bg-leaf-50/50 p-3">
+                <button
+                  type="button"
+                  onClick={() => void captureLocation()}
+                  disabled={locationBusy}
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-leaf-800 disabled:opacity-60"
+                >
+                  <MapPin className="h-4 w-4" />
+                  {locationBusy ? t(language, "gettingLocation") : t(language, "usePhoneLocation")}
+                </button>
+                <p className="mt-2 text-center text-xs text-soil-700">
+                  {locationMessage ??
+                    (location
+                      ? t(language, "preciseLocation")
+                      : t(language, "approximateLocation"))}
+                </p>
+                <p className="mt-1 text-center text-[11px] text-soil-700/70">
+                  {t(language, "gpsMustBeAtFarm")}
+                </p>
+              </div>
             </div>
           )}
 

@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Undo2 } from "lucide-react";
+import { MapPin, Plus, Trash2, Undo2 } from "lucide-react";
 import { api } from "../api/endpoints";
 import { Badge, EmptyState, ErrorBanner, LoadingState } from "../components/common/States";
 import { AppShell } from "../components/layout/AppShell";
 import { useApp } from "../context/AppContext";
 import { cropLabel, t } from "../i18n/strings";
 import type { CropType, Plot } from "../types/api";
+import { getCurrentLocation } from "../utils/geolocation";
 
 export const FarmPage: React.FC = () => {
   const { language, plots, refreshPlots, selectPlot } = useApp();
@@ -24,6 +25,7 @@ export const FarmPage: React.FC = () => {
   const [harvested, setHarvested] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [locationBusyPlot, setLocationBusyPlot] = useState<string | null>(null);
 
   const constraintsQuery = useQuery({
     queryKey: ["constraints"],
@@ -66,6 +68,22 @@ export const FarmPage: React.FC = () => {
       void queryClient.invalidateQueries({ queryKey: ["constraints"] });
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : "Nothing to undo.");
+    }
+  };
+
+  const capturePlotLocation = async (plotId: string) => {
+    setErr(null);
+    setMsg(null);
+    setLocationBusyPlot(plotId);
+    try {
+      const location = await getCurrentLocation();
+      await api.updatePlot(plotId, { lat: location.lat, lon: location.lon });
+      await refreshPlots();
+      setMsg(t(language, "locationSaved"));
+    } catch {
+      setErr(t(language, "locationPermissionError"));
+    } finally {
+      setLocationBusyPlot(null);
     }
   };
 
@@ -404,7 +422,23 @@ export const FarmPage: React.FC = () => {
                   {p.is_harvested && <Badge tone="amber">{language === "hi" ? "कटाई हो चुकी" : "Harvested"}</Badge>}
                   {p.storage_access && <Badge>{p.storage_access.replace(/_/g, " ")}</Badge>}
                 </div>
+                <p className="mt-2 text-xs text-soil-800/70">
+                  {t(language, p.location_accuracy === "gps" ? "preciseLocation" : "approximateLocation")} ·{" "}
+                  {Number(p.lat).toFixed(5)}, {Number(p.lon).toFixed(5)}
+                </p>
+                <p className="mt-1 text-[11px] text-soil-800/60">{t(language, "gpsMustBeAtFarm")}</p>
                 <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void capturePlotLocation(p.id)}
+                    disabled={locationBusyPlot === p.id}
+                    className="flex items-center gap-1 rounded-xl border border-leaf-600/30 px-3 py-1.5 text-xs font-semibold text-leaf-700 disabled:opacity-60"
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    {locationBusyPlot === p.id
+                      ? t(language, "gettingLocation")
+                      : t(language, "usePhoneLocation")}
+                  </button>
                   {!p.is_selected && (
                     <button
                       onClick={() => void selectPlot(p.id)}

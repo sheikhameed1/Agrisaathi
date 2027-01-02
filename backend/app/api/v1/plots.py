@@ -55,6 +55,7 @@ async def create_plot(
             "district": req.district.strip(),
             "lat": Decimal(str(req.lat if req.lat is not None else settings.default_lat)),
             "lon": Decimal(str(req.lon if req.lon is not None else settings.default_lon)),
+            "location_accuracy": "gps" if req.lat is not None else "approximate",
             "crop": req.crop,
             "variety": req.variety,
             "sowing_date": req.sowing_date,
@@ -127,6 +128,8 @@ async def update_plot(
         merged["lat"] = Decimal(str(updates["lat"]))
     if "lon" in updates and updates["lon"] is not None:
         merged["lon"] = Decimal(str(updates["lon"]))
+    if updates.get("lat") is not None and updates.get("lon") is not None:
+        merged["location_accuracy"] = "gps"
 
     area_unit = updates.get("area_unit", existing["local_area_unit"])
     area_val = updates.get("area_value", existing["local_area_value"])

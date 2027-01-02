@@ -342,3 +342,65 @@ class GeminiProvider:
             raise ExternalServiceError(
                 "Voice transcription is temporarily unavailable. Please try again."
             ) from exc
+
+    async def search_web(self, *, query: str, region: str = "Uttar Pradesh, India") -> dict[str, Any]:
+        """Search the web for latest news using Gemini's built-in Google Search grounding."""
+        prompt = (
+            f"Search the web for the latest news and verified updates for: {query}\n"
+            f"Focus region: {region}.\n"
+            "Summarize only recent, factual information with dates when available. "
+            "Keep the summary concise and neutral."
+        )
+        config = types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+            temperature=0.2,
+        )
+
+        last_exc: Exception | None = None
+        resp: Any = None
+        for idx, model_name in enumerate(self.settings.gemini_model_chain):
+            def _call(m: str = model_name) -> Any:
+                return self.client.models.generate_content(
+                    model=m,
+                    contents=prompt,
+                    config=config,
+                )
+
+            try:
+                resp = await asyncio.wait_for(
+                    asyncio.to_thread(_call),
+                    timeout=self.settings.gemini_timeout_seconds,
+                )
+                break
+            except (errors.APIError, TimeoutError, RuntimeError) as exc:
+                last_exc = exc
+                if _is_non_retryable_auth_error(exc) or idx == len(self.settings.gemini_model_chain) - 1:
+                    raise ExternalServiceError("Web search is temporarily unavailable.") from exc
+                logger.warning(
+                    "Gemini web search model %s failed (%s); falling back to next model",
+                    model_name,
+                    type(exc).__name__,
+                )
+        if resp is None:
+            raise ExternalServiceError("Web search is temporarily unavailable.") from last_exc
+
+        summary = (getattr(resp, "text", None) or "").strip()
+        sources: list[dict[str, str]] = []
+        seen_urls: set[str] = set()
+        candidates = getattr(resp, "candidates", None) or []
+        if candidates:
+            gm = getattr(candidates[0], "grounding_metadata", None)
+            chunks = getattr(gm, "grounding_chunks", None) or []
+            for chunk in chunks:
+                web = getattr(chunk, "web", None)
+                if not web:
+                    continue
+                uri = str(getattr(web, "uri", "") or "").strip()
+                title = str(getattr(web, "title", "") or uri).strip()
+                if uri and uri not in seen_urls:
+                    seen_urls.add(uri)
+                    sources.append({"name": title, "url": uri})
+                    if len(sources) >= 5:
+                        break
+
+        return {"summary": summary, "sources": sources}

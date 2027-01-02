@@ -8,6 +8,7 @@ Security invariants:
 """
 
 import logging
+import math
 import time
 from datetime import date
 from decimal import Decimal
@@ -17,6 +18,7 @@ from uuid import UUID
 from psycopg_pool import AsyncConnectionPool
 
 from app.ai.rag import RagService
+from app.clients.geocoding_client import GeoapifyGeocodingClient
 from app.core.config import Settings
 from app.core.time import today_ist
 from app.repositories.domain_repos import (
@@ -30,6 +32,7 @@ from app.schemas.market import CalculatorInput
 from app.services.action_service import PendingActionService
 from app.services.calculator_service import calculate_sell_or_store
 from app.services.decision_service import DecisionService
+from app.services.geospatial import great_circle_distance_km
 from app.services.market_weather_service import MarketWeatherService
 
 logger = logging.getLogger("agrisaathi.ai.tools")
@@ -40,8 +43,62 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     # --- Read tools (run immediately) ---
     {
         "name": "get_farm_profile",
-        "description": "Get the farmer's selected plot profile and preferences.",
+        "description": "Get the selected plot profile, including saved latitude, longitude, and whether its location is approximate or phone GPS.",
         "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "get_distance_from_farm",
+        "description": "Find a named place in India and calculate driving road distance from the farmer's current device GPS (if shared) or saved farm coordinates.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "place_name": {
+                    "type": "STRING",
+                    "description": "A destination, such as a town, market, village, or named landmark.",
+                },
+                "origin": {
+                    "type": "STRING",
+                    "description": "Use 'device' for the farmer's live phone location (default) or 'farm' for the saved plot.",
+                },
+            },
+            "required": ["place_name"],
+        },
+    },
+    {
+        "name": "open_google_maps",
+        "description": "Prepare a button to open Google Maps driving directions from the origin coordinates to the destination coordinates after the farmer confirms they want to go.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "origin_lat": {"type": "NUMBER"},
+                "origin_lon": {"type": "NUMBER"},
+                "destination_lat": {"type": "NUMBER"},
+                "destination_lon": {"type": "NUMBER"},
+                "destination_name": {"type": "STRING"},
+            },
+            "required": [
+                "origin_lat",
+                "origin_lon",
+                "destination_lat",
+                "destination_lon",
+                "destination_name",
+            ],
+        },
+    },
+    {
+        "name": "search_latest_news",
+        "description": "Search the web for latest news, government policy updates, or current events using Google Search grounding.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING", "description": "News search query"},
+                "region": {
+                    "type": "STRING",
+                    "description": "Optional region focus, default 'Uttar Pradesh, India'",
+                },
+            },
+            "required": ["query"],
+        },
     },
     {
         "name": "list_plots",
@@ -222,6 +279,8 @@ class ToolDispatcher:
         rag_svc: RagService,
         settings: Settings,
         pool: AsyncConnectionPool | None = None,
+        device_location: tuple[float, float] | None = None,
+        llm: Any | None = None,
     ) -> None:
         self.farmer_id = farmer_id
         self.request_id = request_id
@@ -236,10 +295,13 @@ class ToolDispatcher:
         self.rag_svc = rag_svc
         self.settings = settings
         self.pool = pool
+        self.device_location = device_location
+        self.llm = llm
         # Captured side effects to surface neatly to the UI
         self.generated_card: dict[str, Any] | None = None
         self.pending_actions: list[dict[str, Any]] = []
         self.navigate_to: str | None = None
+        self.external_action: dict[str, str] | None = None
         self.sources: list[dict[str, Any]] = []
 
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -301,6 +363,8 @@ class ToolDispatcher:
                 rag_svc=rag_svc,
                 settings=self.settings,
                 pool=None,
+                device_location=self.device_location,
+                llm=self.llm,
             )
             try:
                 async with conn.transaction():
@@ -319,6 +383,8 @@ class ToolDispatcher:
                     self.pending_actions.extend(scoped.pending_actions)
                 if scoped.navigate_to is not None:
                     self.navigate_to = scoped.navigate_to
+                if scoped.external_action is not None:
+                    self.external_action = scoped.external_action
                 if scoped.sources:
                     self.sources.extend(scoped.sources)
                 latency_ms = int((time.perf_counter() - start) * 1000)
@@ -374,6 +440,125 @@ class ToolDispatcher:
             plot = await self.plot_repo.get_selected_plot(self.farmer_id)
             return {"selected_plot": plot or {}}
 
+        if name == "get_distance_from_farm":
+            plot = await self.plot_repo.get_selected_plot(self.farmer_id)
+            requested_origin = str(args.get("origin") or "device").strip().lower()
+            use_device = requested_origin != "farm" and self.device_location is not None
+
+            if use_device:
+                assert self.device_location is not None
+                origin_lat, origin_lon = float(self.device_location[0]), float(self.device_location[1])
+                origin_type = "device_gps"
+                location_accuracy = "gps"
+            elif plot:
+                origin_lat, origin_lon = float(plot["lat"]), float(plot["lon"])
+                origin_type = "saved_farm"
+                location_accuracy = str(plot.get("location_accuracy", "approximate"))
+            else:
+                return {
+                    "error": "No device GPS or selected farm location is available. Ask the farmer to share GPS location."
+                }
+
+            place_name = str(args.get("place_name") or "").strip()
+            if not place_name or len(place_name) > 120:
+                return {"error": "Provide a destination name up to 120 characters."}
+            if not self.settings.geoapify_api_key.strip():
+                logger.warning("Farm distance lookup requested without GEOAPIFY_API_KEY")
+                return {
+                    "error": "Named-place distance lookup is not configured. Do not estimate a distance."
+                }
+
+            district = str(plot["district"]) if plot else self.settings.default_district
+            geocoder = GeoapifyGeocodingClient(self.settings.geoapify_api_key)
+            destination = await geocoder.search_place(place_name, district)
+            if destination is None:
+                return {"error": "The destination could not be found. Ask for a more specific place name."}
+
+            route = await geocoder.get_road_route(
+                origin_lat,
+                origin_lon,
+                destination["lat"],
+                destination["lon"],
+            )
+            self.sources.extend(
+                [
+                    {"name": "Geoapify geocoding & routing", "url": "https://www.geoapify.com/"},
+                    {
+                        "name": "© OpenStreetMap contributors",
+                        "url": "https://www.openstreetmap.org/copyright",
+                    },
+                ]
+            )
+            if route is not None:
+                distance_km = route["distance_km"]
+                duration_min = route["duration_min"]
+                distance_type = "road distance (driving)"
+            else:
+                distance_km = round(
+                    great_circle_distance_km(
+                        origin_lat,
+                        origin_lon,
+                        destination["lat"],
+                        destination["lon"],
+                    ),
+                    1,
+                )
+                duration_min = None
+                distance_type = "straight-line fallback (road route unavailable)"
+
+            return {
+                "destination": destination["formatted"],
+                "origin_lat": origin_lat,
+                "origin_lon": origin_lon,
+                "destination_lat": destination["lat"],
+                "destination_lon": destination["lon"],
+                "origin_type": origin_type,
+                "distance_km": distance_km,
+                "duration_min": duration_min,
+                "distance_type": distance_type,
+                "farm_location_accuracy": location_accuracy,
+                "geocoding_attribution": "Geoapify; © OpenStreetMap contributors",
+            }
+
+        if name == "open_google_maps":
+            try:
+                o_lat = float(args["origin_lat"])
+                o_lon = float(args["origin_lon"])
+                d_lat = float(args["destination_lat"])
+                d_lon = float(args["destination_lon"])
+            except (KeyError, TypeError, ValueError):
+                return {"error": "Valid origin and destination coordinates are required."}
+
+            coords_ok = all(math.isfinite(v) for v in (o_lat, o_lon, d_lat, d_lon))
+            if not (coords_ok and -90 <= o_lat <= 90 and -90 <= d_lat <= 90 and -180 <= o_lon <= 180 and -180 <= d_lon <= 180):
+                return {"error": "Coordinates are out of valid range."}
+
+            dest_name = str(args.get("destination_name") or "Destination").strip()[:120]
+            maps_url = (
+                f"https://www.google.com/maps/dir/?api=1"
+                f"&origin={o_lat:.6f},{o_lon:.6f}"
+                f"&destination={d_lat:.6f},{d_lon:.6f}"
+                f"&travelmode=driving"
+            )
+            self.external_action = {
+                "type": "google_maps",
+                "label": dest_name,
+                "url": maps_url,
+            }
+            return {"ready": True, "destination": dest_name, "maps_url": maps_url}
+
+        if name == "search_latest_news":
+            query = str(args.get("query") or "").strip()
+            if not query or len(query) > 200:
+                return {"error": "Provide a search query up to 200 characters."}
+            if self.llm is None or not hasattr(self.llm, "search_web"):
+                return {"error": "Web search is unavailable right now."}
+            region = str(args.get("region") or "Uttar Pradesh, India").strip()[:80]
+            res = await self.llm.search_web(query=query, region=region)
+            for src in res.get("sources") or []:
+                self.sources.append(src)
+            return res
+
         if name == "list_plots":
             plots = await self.plot_repo.list_plots(self.farmer_id)
             return {"plots": plots}
@@ -419,6 +604,9 @@ class ToolDispatcher:
             lat = float(plot["lat"]) if plot and plot.get("lat") is not None else self.settings.default_lat
             lon = float(plot["lon"]) if plot and plot.get("lon") is not None else self.settings.default_lon
             wx = await self.market_weather_svc.get_weather(district=district, lat=lat, lon=lon)
+            wx["location_accuracy"] = (
+                plot.get("location_accuracy", "approximate") if plot else "approximate"
+            )
             snap = wx.get("snapshot")
             if snap:
                 self.sources.append({"name": snap["source"], "date": str(snap["fetched_at"].date())})

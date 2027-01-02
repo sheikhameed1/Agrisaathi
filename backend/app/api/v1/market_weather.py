@@ -75,13 +75,16 @@ async def get_weather(
     target_district = district
     lat: float | None = None
     lon: float | None = None
+    location_accuracy = "approximate"
     if plot_id:
         plot = await PlotRepository(conn).get_plot(session.farmer_id, plot_id)
         if plot:
             target_district = plot["district"]
             lat = float(plot["lat"])
             lon = float(plot["lon"])
+            location_accuracy = plot.get("location_accuracy", "approximate")
     svc = MarketWeatherService(MarketRepository(conn), WeatherRepository(conn), settings)
     result = await svc.get_weather(district=target_district, lat=lat, lon=lon, refresh=refresh)
     await conn.commit()
+    result["location_accuracy"] = location_accuracy
     return result

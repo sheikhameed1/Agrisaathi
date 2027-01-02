@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   ConstraintItem,
   DecisionCard,
+  ExternalAction,
   FarmerProfile,
   FollowUpAlert,
   Language,
@@ -26,6 +27,7 @@ export type StreamChatEvent =
       safety_flag?: string | null;
       quick_replies?: string[];
       navigate_to?: string | null;
+      external_action?: ExternalAction | null;
       sources?: Array<{ name: string; date?: string; url?: string }>;
       used_fallback?: boolean;
     }
@@ -58,6 +60,8 @@ export const api = {
     area_unit?: string;
     bigha_to_ha?: number;
     district?: string;
+    lat?: number;
+    lon?: number;
   }): Promise<AuthSessionResponse> {
     const res = await apiFetch<AuthSessionResponse>("/auth/register", {
       method: "POST",
@@ -181,7 +185,13 @@ export const api = {
     return apiFetch<SchemeMatch[]>(`/schemes/match${q}`);
   },
 
-  chat(message: string, language: Language, plotId?: string): Promise<{
+  chat(
+    message: string,
+    language: Language,
+    plotId?: string,
+    deviceLat?: number,
+    deviceLon?: number
+  ): Promise<{
     reply: string;
     error?: string | null;
     language: string;
@@ -190,12 +200,20 @@ export const api = {
     pending_actions: PendingAction[];
     quick_replies: string[];
     navigate_to?: string | null;
+    external_action?: ExternalAction | null;
     sources: Array<{ name: string; date?: string; url?: string }>;
     used_fallback: boolean;
   }> {
     return apiFetch("/chat", {
       method: "POST",
-      body: JSON.stringify({ message, language, plot_id: plotId }),
+      body: JSON.stringify({
+        message,
+        language,
+        plot_id: plotId,
+        ...(deviceLat !== undefined && deviceLon !== undefined
+          ? { device_lat: deviceLat, device_lon: deviceLon }
+          : {}),
+      }),
     });
   },
 
@@ -208,7 +226,14 @@ export const api = {
   },
 
   async streamChat(
-    params: { message: string; language: Language; plotId?: string; signal?: AbortSignal },
+    params: {
+      message: string;
+      language: Language;
+      plotId?: string;
+      deviceLat?: number;
+      deviceLon?: number;
+      signal?: AbortSignal;
+    },
     onEvent: (event: StreamChatEvent) => void
   ): Promise<void> {
     const headers: Record<string, string> = {
@@ -228,6 +253,9 @@ export const api = {
         message: params.message,
         language: params.language,
         plot_id: params.plotId,
+        ...(params.deviceLat !== undefined && params.deviceLon !== undefined
+          ? { device_lat: params.deviceLat, device_lon: params.deviceLon }
+          : {}),
       }),
     });
 

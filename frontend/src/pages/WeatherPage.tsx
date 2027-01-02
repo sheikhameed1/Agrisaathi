@@ -48,6 +48,11 @@ export const WeatherPage: React.FC = () => {
           <ErrorBanner message="Could not load weather." onRetry={() => void wxQuery.refetch()} />
         ) : wxQuery.data ? (
           <div className="space-y-4">
+            {wxQuery.data.location_accuracy !== "gps" && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                {t(language, "approximateWeatherLocation")}
+              </p>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-2xl border border-sky-200 bg-white p-4 shadow-sm">
                 <div className="mb-2 flex items-center gap-2 font-bold text-sky-900">

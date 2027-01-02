@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.common import CropType, LanguageType
 
@@ -40,6 +40,8 @@ class RegisterRequest(BaseModel):
     area_unit: str = Field(default="bigha", pattern="^(bigha|acre|hectare)$")
     bigha_to_ha: Decimal | None = Field(default=Decimal("0.253"), ge=Decimal("0.05"), le=Decimal("1.0"))
     district: str = Field(default="Kanpur Dehat", min_length=2, max_length=80)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
 
     @field_validator("phone")
     @classmethod
@@ -50,6 +52,12 @@ class RegisterRequest(BaseModel):
     @classmethod
     def check_pin(cls, v: str) -> str:
         return _validate_pin(v)
+
+    @model_validator(mode="after")
+    def check_coordinates_pair(self) -> "RegisterRequest":
+        if (self.lat is None) != (self.lon is None):
+            raise ValueError("Latitude and longitude must be provided together.")
+        return self
 
 
 class LoginRequest(BaseModel):

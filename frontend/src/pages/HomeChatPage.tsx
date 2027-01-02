@@ -10,6 +10,7 @@ import {
   MapPin,
   Mic,
   MicOff,
+  Navigation,
   Square,
   Sprout,
   Sparkles,
@@ -25,6 +26,7 @@ import { useApp } from "../context/AppContext";
 import { useSpeech } from "../hooks/useSpeech";
 import { cropLabel, t } from "../i18n/strings";
 import type { ChatMessage, PendingAction } from "../types/api";
+import { getCurrentLocation, type Coordinates } from "../utils/geolocation";
 
 const stripMarkdown = (text: string) =>
   text.replace(/[*_`]/g, "").replace(/^[-•]\s+/gm, "");
@@ -68,6 +70,8 @@ export const HomeChatPage: React.FC = () => {
   const [quickReplies, setQuickReplies] = useState<string[]>([]);
   const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
   const [chatErr, setChatErr] = useState<string | null>(null);
+  const [deviceCoords, setDeviceCoords] = useState<Coordinates | null>(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
   const sendingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const typingTimerRef = useRef<number | null>(null);
@@ -128,6 +132,22 @@ export const HomeChatPage: React.FC = () => {
     }
   }, [chatHistoryQuery.data, messages.length]);
 
+  const toggleLiveGps = async () => {
+    if (deviceCoords) {
+      setDeviceCoords(null);
+      return;
+    }
+    setGpsBusy(true);
+    setChatErr(null);
+    try {
+      setDeviceCoords(await getCurrentLocation());
+    } catch {
+      setChatErr(t(language, "locationPermissionError"));
+    } finally {
+      setGpsBusy(false);
+    }
+  };
+
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || sendingRef.current) return;
@@ -147,6 +167,19 @@ export const HomeChatPage: React.FC = () => {
     ]);
     setInputText("");
     setSending(true);
+
+    let activeCoords = deviceCoords;
+    if (!activeCoords && navigator.permissions?.query) {
+      try {
+        const perm = await navigator.permissions.query({ name: "geolocation" });
+        if (perm.state === "granted") {
+          activeCoords = await getCurrentLocation();
+          setDeviceCoords(activeCoords);
+        }
+      } catch {
+        // Ignore permission query errors; proceed without live GPS
+      }
+    }
 
     let assistantText = "";
     let streamError: string | null = null;
@@ -190,7 +223,14 @@ export const HomeChatPage: React.FC = () => {
     try {
       try {
         await api.streamChat(
-          { message: trimmed, language, plotId: selectedPlot?.id, signal: controller.signal },
+          {
+            message: trimmed,
+            language,
+            plotId: selectedPlot?.id,
+            deviceLat: activeCoords?.lat,
+            deviceLon: activeCoords?.lon,
+            signal: controller.signal,
+          },
           (event) => {
             if (event.type === "status") {
               setStreamStatus(event.text);
@@ -216,6 +256,7 @@ export const HomeChatPage: React.FC = () => {
                         ...message,
                         safety_flag: event.safety_flag,
                         quick_replies: event.quick_replies,
+                        external_action: event.external_action ?? null,
                         sources: event.sources,
                         used_fallback: event.used_fallback,
                       }
@@ -386,9 +427,19 @@ export const HomeChatPage: React.FC = () => {
                 {selectedPlot.district}
               </p>
             </div>
-            <span className="rounded-full bg-leaf-50 px-2.5 py-1 text-[11px] font-semibold text-leaf-700">
-              {language === "hi" ? "चुना हुआ खेत" : "Selected farm"}
-            </span>
+            <button
+              type="button"
+              onClick={() => void toggleLiveGps()}
+              disabled={gpsBusy}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                deviceCoords
+                  ? "bg-leaf-600 text-white"
+                  : "bg-leaf-50 text-leaf-700 hover:bg-leaf-100"
+              } disabled:opacity-60`}
+            >
+              <Navigation className="h-3 w-3" />
+              {deviceCoords ? t(language, "liveGpsActive") : t(language, "shareLiveGps")}
+            </button>
           </div>
         ) : (
           <button
@@ -560,10 +611,43 @@ export const HomeChatPage: React.FC = () => {
                           </span>
                         )}
                         {message.sources?.length ? (
-                          <span className="text-[11px] text-soil-800/50">
-                            {language === "hi" ? "स्रोत" : "Sources"}: {message.sources.map((source) => source.name).join(" · ")}
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-soil-800/50">
+                            <span>{language === "hi" ? "स्रोत" : "Sources"}:</span>
+                            {message.sources.map((source, sourceIndex) =>
+                              source.url ? (
+                                <a
+                                  key={`${source.url}-${sourceIndex}`}
+                                  href={source.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="underline hover:text-leaf-700"
+                                >
+                                  {source.name}
+                                </a>
+                              ) : (
+                                <span key={`${source.name}-${sourceIndex}`}>{source.name}</span>
+                              )
+                            )}
                           </span>
                         ) : null}
+                      </div>
+                    )}
+                    {!isUser && message.external_action?.type === "google_maps" && (
+                      <div className="mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            window.open(
+                              message.external_action!.url,
+                              "_blank",
+                              "noopener,noreferrer"
+                            )
+                          }
+                          className="touch-target inline-flex items-center gap-2 rounded-xl bg-leaf-600 px-4 py-2.5 text-xs font-bold text-white shadow-soft transition hover:bg-leaf-700"
+                        >
+                          <Navigation className="h-4 w-4" />
+                          {t(language, "openInGoogleMaps")} — {message.external_action.label}
+                        </button>
                       </div>
                     )}
                     {message.card && (

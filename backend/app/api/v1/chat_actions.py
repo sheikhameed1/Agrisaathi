@@ -88,6 +88,11 @@ async def chat(
     rag_svc = build_rag_service(conn, settings, gemini)
     mw_svc = MarketWeatherService(MarketRepository(conn), WeatherRepository(conn), settings)
 
+    device_location = (
+        (req.device_lat, req.device_lon)
+        if req.device_lat is not None and req.device_lon is not None
+        else None
+    )
     dispatcher = ToolDispatcher(
         farmer_id=session.farmer_id,
         request_id=request_id_ctx.get(),
@@ -101,6 +106,8 @@ async def chat(
         action_svc=action_svc,
         rag_svc=rag_svc,
         settings=settings,
+        device_location=device_location,
+        llm=gemini,
     )
     orchestrator = build_orchestrator(conn, settings, gemini)
     result = await orchestrator.handle_message(
@@ -138,6 +145,11 @@ async def chat_stream(
             action_svc = build_action_service(conn, settings)
             rag_svc = RagService(KnowledgeRepository(conn), gemini, settings)
             mw_svc = MarketWeatherService(market_repo, weather_repo, settings)
+            device_location = (
+                (req.device_lat, req.device_lon)
+                if req.device_lat is not None and req.device_lon is not None
+                else None
+            )
             dispatcher = ToolDispatcher(
                 farmer_id=session.farmer_id,
                 request_id=request_id_ctx.get(),
@@ -152,6 +164,8 @@ async def chat_stream(
                 rag_svc=rag_svc,
                 settings=settings,
                 pool=pool,
+                device_location=device_location,
+                llm=gemini,
             )
             orchestrator = ChatOrchestrator(
                 llm=gemini,

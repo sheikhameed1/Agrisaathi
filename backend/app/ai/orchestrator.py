@@ -23,6 +23,9 @@ logger = logging.getLogger("agrisaathi.ai.orchestrator")
 
 TOOL_STATUS_LABELS: dict[str, tuple[str, str]] = {
     "get_farm_profile": ("खेत की जानकारी देख रहे हैं...", "Checking your plot details..."),
+    "get_distance_from_farm": ("खेत/स्थान से सड़क की दूरी निकाल रहे हैं...", "Calculating road distance..."),
+    "open_google_maps": ("Google Maps रास्ता तैयार कर रहे हैं...", "Preparing Google Maps directions..."),
+    "search_latest_news": ("ताज़ा खबरें खोज रहे हैं...", "Searching latest news..."),
     "list_plots": ("आपके सभी खेत देख रहे हैं...", "Loading your plots..."),
     "get_market_prices": ("मंडी भाव देख रहे हैं...", "Checking mandi prices..."),
     "compare_markets": ("मंडियों की तुलना कर रहे हैं...", "Comparing markets..."),
@@ -206,8 +209,15 @@ class ChatOrchestrator:
             else await plot_repo.get_selected_plot(farmer_id)
         )
         area_str = f"area={plot['area_ha']} ha" if plot and plot.get("area_ha") is not None else "area unknown"
+        location_str = (
+            f"lat={plot['lat']}, lon={plot['lon']} "
+            f"(location_accuracy={plot.get('location_accuracy', 'approximate')})"
+            if plot
+            else "location unknown"
+        )
         plot_summary = (
-            f"{plot['name']} ({plot['crop']}, {plot['district']}, {area_str}, harvested={plot['is_harvested']})"
+            f"{plot['name']} ({plot['crop']}, {plot['district']}, {area_str}, {location_str}, "
+            f"harvested={plot['is_harvested']})"
             if plot
             else "No plot selected yet"
         )
@@ -294,6 +304,7 @@ class ChatOrchestrator:
             "pending_actions": pending_actions,
             "quick_replies": meta.get("quick_replies", []),
             "navigate_to": meta.get("navigate_to"),
+            "external_action": meta.get("external_action"),
             "sources": meta.get("sources", []),
             "used_fallback": bool(meta.get("used_fallback", False)),
         }
@@ -336,6 +347,7 @@ class ChatOrchestrator:
                 "safety_flag": safety.flag,
                 "quick_replies": [],
                 "navigate_to": None,
+                "external_action": None,
                 "sources": [],
                 "used_fallback": False,
             }
@@ -483,6 +495,7 @@ class ChatOrchestrator:
                 used_tools=used_tools,
             ),
             "navigate_to": dispatcher.navigate_to,
+            "external_action": getattr(dispatcher, "external_action", None),
             "sources": dispatcher.sources,
             "used_fallback": False,
         }

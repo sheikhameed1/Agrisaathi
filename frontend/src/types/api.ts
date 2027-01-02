@@ -25,6 +25,7 @@ export interface Plot {
   district: string;
   lat: string | number;
   lon: string | number;
+  location_accuracy?: "approximate" | "gps";
   crop: CropType;
   variety?: string | null;
   sowing_date?: string | null;
@@ -147,6 +148,12 @@ export interface PendingAction {
   expires_at: string;
 }
 
+export interface ExternalAction {
+  type: "google_maps";
+  label: string;
+  url: string;
+}
+
 export interface ChatMessage {
   id?: string;
   role: "user" | "assistant";
@@ -155,11 +162,13 @@ export interface ChatMessage {
   card?: DecisionCard | null;
   pending_actions?: PendingAction[];
   quick_replies?: string[];
+  external_action?: ExternalAction | null;
   sources?: Array<{ name: string; date?: string; url?: string }>;
   used_fallback?: boolean;
 }
 
 export interface WeatherResponse {
+  location_accuracy?: "approximate" | "gps";
   snapshot: {
     district: string;
     rain_24h_mm: string | number;

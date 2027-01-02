@@ -124,6 +124,7 @@ DATA_GOV_API_KEY=paste_your_data_gov_key_here
 
 - **Gemini key:** sign in at https://aistudio.google.com/apikey and create an API key.
 - **data.gov.in key:** register at https://data.gov.in and copy the key from your account page.
+- **Geoapify key (optional):** create a free key at https://myprojects.geoapify.com/ for named-place distance searches. Set it as `GEOAPIFY_API_KEY` in `backend\.env` locally and in the backend service's Render environment. Phone GPS capture and distances to supplied coordinates do not require this key.
 
 If you don't have a key, leave that line empty after the `=`. Save the file and close it.
 
@@ -259,6 +260,9 @@ When you run the app as described here, your account and farm data are stored in
 | Google (AI chat and voice) | Your questions, audio and related farm details |
 | Open-Meteo (weather) | The map coordinates of your field |
 | AGMARKNET / data.gov.in (live prices) | Your district |
+| Geoapify (optional place-distance search) | The destination name and district; farm coordinates are used locally for distance calculation |
+
+Phone GPS is requested only after the farmer taps the location button. Coordinates are saved with the plot and used for weather and distance calculations. If GPS permission is declined, Agrisaathi uses an approximate district-center location and labels it as approximate. Place-distance answers are straight-line distances, not driving routes, and include Geoapify/OpenStreetMap attribution.
 
 If the app is put on an online server, the data is stored on that server instead.
 
@@ -266,7 +270,7 @@ If the app is put on an online server, the data is stored on that server instead
 
 ## For developers
 
-**Parts:** React + TypeScript frontend (port 5173), FastAPI (Python 3.12) backend (port 8000), PostgreSQL 16 with `pgvector` (port 5432), Gemini for AI. The backend Docker image runs migrations and seeds reference data before starting the API; Docker Compose runs migrations, and local sample data is loaded separately in Step 6. Set `MIGRATION_DATABASE_URL` to a direct database URL when the runtime `DATABASE_URL` uses a transaction-pooled endpoint. Both Docker images honor `PORT`; the frontend image also needs `API_UPSTREAM` set to the backend service origin (without a path). The default Compose port mappings publish all three ports on all host network interfaces.
+**Parts:** React + TypeScript frontend (port 5173), FastAPI (Python 3.12) backend (port 8000), PostgreSQL 16 with `pgvector` (port 5432), Gemini for AI. `pgvector` powers semantic retrieval of approved knowledge documents; it is not a geographic index. Plot latitude/longitude are stored as coordinates, and named-place distances are calculated with a great-circle formula after geocoding. The backend Docker image runs migrations and seeds reference data before starting the API; Docker Compose runs migrations, and local sample data is loaded separately in Step 6. Set `MIGRATION_DATABASE_URL` to a direct database URL when the runtime `DATABASE_URL` uses a transaction-pooled endpoint. Both Docker images honor `PORT`; the frontend image also needs `API_UPSTREAM` set to the backend service origin (without a path). The default Compose port mappings publish all three ports on all host network interfaces.
 
 When deploying the backend on Render, leave its Docker Command unset to use the Dockerfile startup sequence. If you set a custom command, it must run migrations and `python -m app.db.seed` before starting Uvicorn.
 

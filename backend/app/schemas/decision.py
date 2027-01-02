@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.common import ConfidenceLevel
 
@@ -75,6 +75,14 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     plot_id: UUID | None = None
     language: Literal["hi", "en"] | None = None
+    device_lat: float | None = Field(default=None, ge=-90, le=90)
+    device_lon: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def check_coordinates_pair(self) -> "ChatRequest":
+        if (self.device_lat is None) != (self.device_lon is None):
+            raise ValueError("Device latitude and longitude must be provided together.")
+        return self
 
 
 class PendingActionSummary(BaseModel):

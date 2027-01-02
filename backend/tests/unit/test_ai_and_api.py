@@ -27,6 +27,8 @@ def test_tool_declarations_exclude_sensitive_and_confirm_tools() -> None:
     for decl in TOOL_DECLARATIONS:
         props = (decl.get("parameters") or {}).get("properties") or {}
         assert "farmer_id" not in props, f"{decl['name']} must not accept farmer_id from model"
+    location_tool = next(t for t in TOOL_DECLARATIONS if t["name"] == "get_distance_from_farm")
+    assert location_tool["parameters"]["required"] == ["place_name"]
 
 
 def test_rag_chunking_with_overlap() -> None:

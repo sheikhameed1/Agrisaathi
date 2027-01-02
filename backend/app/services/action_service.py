@@ -113,6 +113,7 @@ class PendingActionService:
                     "district": payload.get("district", self.settings.default_district),
                     "lat": Decimal(str(self.settings.default_lat)),
                     "lon": Decimal(str(self.settings.default_lon)),
+                    "location_accuracy": "approximate",
                     "crop": payload["crop"],
                     "variety": payload.get("variety"),
                     "sowing_date": date.fromisoformat(payload["sowing_date"]) if payload.get("sowing_date") else None,

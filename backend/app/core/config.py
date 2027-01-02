@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     data_gov_timeout_seconds: float = Field(default=15.0, gt=0)
     open_meteo_base_url: str = "https://api.open-meteo.com/v1/forecast"
     open_meteo_timeout_seconds: float = Field(default=12.0, gt=0)
+    geoapify_api_key: str = ""
 
     # Default geography (Kanpur Dehat, UP — approximate center)
     default_district: str = "Kanpur Dehat"

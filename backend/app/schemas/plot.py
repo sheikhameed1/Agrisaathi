@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.common import CropType
 
@@ -43,6 +43,12 @@ class PlotCreateRequest(BaseModel):
     cash_by: date | None = None
     is_harvested: bool = False
 
+    @model_validator(mode="after")
+    def check_coordinates_pair(self) -> "PlotCreateRequest":
+        if (self.lat is None) != (self.lon is None):
+            raise ValueError("Latitude and longitude must be provided together.")
+        return self
+
 
 class PlotUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
@@ -66,6 +72,12 @@ class PlotUpdateRequest(BaseModel):
     cash_by: date | None = None
     is_harvested: bool | None = None
 
+    @model_validator(mode="after")
+    def check_coordinates_pair(self) -> "PlotUpdateRequest":
+        if (self.lat is None) != (self.lon is None):
+            raise ValueError("Latitude and longitude must be provided together.")
+        return self
+
 
 class PlotResponse(BaseModel):
     id: UUID
@@ -74,6 +86,7 @@ class PlotResponse(BaseModel):
     district: str
     lat: Decimal
     lon: Decimal
+    location_accuracy: Literal["approximate", "gps"] = "approximate"
     crop: CropType
     variety: str | None = None
     sowing_date: date | None = None
