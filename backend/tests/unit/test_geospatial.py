@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from app.ai.tools import ToolDispatcher
-from app.clients import geocoding_client
+from app.clients import geocoding_client, news_client
 from app.clients.geocoding_client import GeoapifyGeocodingClient
 from app.core.config import Settings
 from app.core.exceptions import ExternalServiceError
@@ -196,3 +196,70 @@ async def test_dispatcher_device_road_distance_maps_and_news(
     news = await dispatcher.execute("search_latest_news", {"query": "wheat MSP"})
     assert "wheat MSP" in news["summary"]
     assert any(s.get("url") == "https://pib.gov.in/example" for s in dispatcher.sources)
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_requests_device_gps_and_falls_back_to_rss_news(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakePlotRepo:
+        async def get_selected_plot(self, _farmer_id: object) -> dict[str, object]:
+            return {"lat": 26.38, "lon": 79.95, "district": "Kanpur Dehat", "location_accuracy": "approximate"}
+
+    class FakeChatRepo:
+        async def log_tool_call(self, **_kwargs: object) -> None:
+            pass
+
+    class FailingSearchLLM:
+        async def search_web(self, *, query: str, region: str) -> dict[str, object]:
+            raise ExternalServiceError("429 quota exceeded")
+
+    class FakeRssResponse:
+        text = (
+            "<rss><channel><item>"
+            "<title>Kanpur Dehat mandi update - Amar Ujala</title>"
+            "<pubDate>Sat, 02 Jan 2027 07:00:00 GMT</pubDate>"
+            "<link>https://news.google.com/rss/articles/example</link>"
+            "</item></channel></rss>"
+        )
+
+        def raise_for_status(self) -> None:
+            pass
+
+    class FakeAsyncClient:
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            pass
+
+        async def get(self, _url: str, *, params: dict[str, object]) -> FakeRssResponse:
+            return FakeRssResponse()
+
+    monkeypatch.setattr(news_client.httpx, "AsyncClient", lambda **_kwargs: FakeAsyncClient())
+
+    dispatcher = ToolDispatcher(
+        farmer_id=uuid4(),
+        request_id="req-2",
+        plot_repo=FakePlotRepo(),  # type: ignore[arg-type]
+        market_repo=SimpleNamespace(),  # type: ignore[arg-type]
+        decision_repo=SimpleNamespace(),  # type: ignore[arg-type]
+        constraint_repo=SimpleNamespace(),  # type: ignore[arg-type]
+        chat_repo=FakeChatRepo(),  # type: ignore[arg-type]
+        market_weather_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        decision_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        action_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        rag_svc=SimpleNamespace(),  # type: ignore[arg-type]
+        settings=Settings(geoapify_api_key="test-key"),
+        device_location=None,
+        llm=FailingSearchLLM(),
+    )
+
+    loc = await dispatcher.execute("get_current_device_location", {})
+    assert loc["available"] is False
+    assert loc["status"] == "requesting_from_device"
+    assert dispatcher.request_location is True
+
+    news = await dispatcher.execute("search_latest_news", {"query": "Kanpur Dehat"})
+    assert "Kanpur Dehat mandi update" in news["summary"]
+    assert any(s.get("url") == "https://news.google.com/rss/articles/example" for s in dispatcher.sources)

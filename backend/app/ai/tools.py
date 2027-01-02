@@ -19,6 +19,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from app.ai.rag import RagService
 from app.clients.geocoding_client import GeoapifyGeocodingClient
+from app.clients.news_client import fetch_google_news_rss
 from app.core.config import Settings
 from app.core.time import today_ist
 from app.repositories.domain_repos import (
@@ -44,6 +45,11 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "get_farm_profile",
         "description": "Get the selected plot profile, including saved latitude, longitude, and whether its location is approximate or phone GPS.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "get_current_device_location",
+        "description": "Check or request the farmer's live phone GPS location when they ask if you can see their current location or want to use their exact live position.",
         "parameters": {"type": "OBJECT", "properties": {}},
     },
     {
@@ -302,6 +308,7 @@ class ToolDispatcher:
         self.pending_actions: list[dict[str, Any]] = []
         self.navigate_to: str | None = None
         self.external_action: dict[str, str] | None = None
+        self.request_location: bool = False
         self.sources: list[dict[str, Any]] = []
 
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -385,6 +392,8 @@ class ToolDispatcher:
                     self.navigate_to = scoped.navigate_to
                 if scoped.external_action is not None:
                     self.external_action = scoped.external_action
+                if scoped.request_location:
+                    self.request_location = True
                 if scoped.sources:
                     self.sources.extend(scoped.sources)
                 latency_ms = int((time.perf_counter() - start) * 1000)
@@ -440,10 +449,32 @@ class ToolDispatcher:
             plot = await self.plot_repo.get_selected_plot(self.farmer_id)
             return {"selected_plot": plot or {}}
 
+        if name == "get_current_device_location":
+            if self.device_location is not None:
+                return {
+                    "available": True,
+                    "lat": float(self.device_location[0]),
+                    "lon": float(self.device_location[1]),
+                }
+            self.request_location = True
+            return {
+                "available": False,
+                "status": "requesting_from_device",
+                "instruction": "Live GPS is being requested from the farmer's phone right now. Reply in one short sentence saying you are fetching their location.",
+            }
+
         if name == "get_distance_from_farm":
             plot = await self.plot_repo.get_selected_plot(self.farmer_id)
             requested_origin = str(args.get("origin") or "device").strip().lower()
             use_device = requested_origin != "farm" and self.device_location is not None
+
+            if requested_origin != "farm" and self.device_location is None:
+                self.request_location = True
+                return {
+                    "available": False,
+                    "status": "requesting_from_device",
+                    "instruction": "Live phone GPS is being requested right now. Do NOT guess any distance; tell the farmer in one short sentence that you are fetching their live location.",
+                }
 
             if use_device:
                 assert self.device_location is not None
@@ -551,10 +582,15 @@ class ToolDispatcher:
             query = str(args.get("query") or "").strip()
             if not query or len(query) > 200:
                 return {"error": "Provide a search query up to 200 characters."}
-            if self.llm is None or not hasattr(self.llm, "search_web"):
-                return {"error": "Web search is unavailable right now."}
             region = str(args.get("region") or "Uttar Pradesh, India").strip()[:80]
-            res = await self.llm.search_web(query=query, region=region)
+            res: dict[str, Any] | None = None
+            if self.llm is not None and hasattr(self.llm, "search_web"):
+                try:
+                    res = await self.llm.search_web(query=query, region=region)
+                except Exception as exc:
+                    logger.warning("Gemini search_web failed (%s); falling back to Google News RSS", type(exc).__name__)
+            if res is None or not str(res.get("summary") or "").strip():
+                res = await fetch_google_news_rss(query=query, region=region)
             for src in res.get("sources") or []:
                 self.sources.append(src)
             return res

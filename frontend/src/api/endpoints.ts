@@ -28,6 +28,7 @@ export type StreamChatEvent =
       quick_replies?: string[];
       navigate_to?: string | null;
       external_action?: ExternalAction | null;
+      request_location?: boolean;
       sources?: Array<{ name: string; date?: string; url?: string }>;
       used_fallback?: boolean;
     }

@@ -148,7 +148,11 @@ export const HomeChatPage: React.FC = () => {
     }
   };
 
-  const sendMessage = async (text: string) => {
+  const sendMessage = async (
+    text: string,
+    overrideCoords?: Coordinates | null,
+    existingUserMessageId?: string
+  ) => {
     const trimmed = text.trim();
     if (!trimmed || sendingRef.current) return;
 
@@ -156,19 +160,19 @@ export const HomeChatPage: React.FC = () => {
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const assistantId = `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const userMessageId = `user-${assistantId}`;
+    const userMessageId = existingUserMessageId ?? `user-${assistantId}`;
     setChatErr(null);
     setStreamStatus(null);
     setQuickReplies([]);
     setMessages((prev) => [
       ...prev,
-      { id: userMessageId, role: "user", content: trimmed },
-      { id: assistantId, role: "assistant", content: "" },
+      ...(existingUserMessageId ? [] : [{ id: userMessageId, role: "user" as const, content: trimmed }]),
+      { id: assistantId, role: "assistant" as const, content: "" },
     ]);
-    setInputText("");
+    if (!existingUserMessageId) setInputText("");
     setSending(true);
 
-    let activeCoords = deviceCoords;
+    let activeCoords = overrideCoords ?? deviceCoords;
     if (!activeCoords && navigator.permissions?.query) {
       try {
         const perm = await navigator.permissions.query({ name: "geolocation" });
@@ -184,6 +188,8 @@ export const HomeChatPage: React.FC = () => {
     let assistantText = "";
     let streamError: string | null = null;
     let navigateTo: string | null = null;
+    let requestLocation = false;
+    let retryCoords: Coordinates | null = null;
     let pending = "";
     let finished = false;
     const append = (text: string) =>
@@ -248,6 +254,7 @@ export const HomeChatPage: React.FC = () => {
               setPendingActions((prev) => [...event.actions, ...prev]);
             } else if (event.type === "meta") {
               navigateTo = event.navigate_to ?? null;
+              requestLocation = Boolean(event.request_location);
               setQuickReplies(event.quick_replies ?? []);
               setMessages((prev) =>
                 prev.map((message) =>
@@ -274,8 +281,19 @@ export const HomeChatPage: React.FC = () => {
 
       await typing;
       if (streamError) throw new Error(streamError);
-      if (assistantText) speak(assistantText);
-      if (navigateTo) navigate(`/${navigateTo}`);
+      if (requestLocation && !activeCoords) {
+        try {
+          retryCoords = await getCurrentLocation();
+          setDeviceCoords(retryCoords);
+          setMessages((prev) => prev.filter((message) => message.id !== assistantId));
+        } catch {
+          setChatErr(t(language, "locationPermissionError"));
+          if (assistantText) speak(assistantText);
+        }
+      } else {
+        if (assistantText) speak(assistantText);
+        if (navigateTo) navigate(`/${navigateTo}`);
+      }
     } catch (err) {
       if (typingTimerRef.current !== null) {
         window.clearTimeout(typingTimerRef.current);
@@ -301,10 +319,13 @@ export const HomeChatPage: React.FC = () => {
       sendingRef.current = false;
       setSending(false);
       setStreamStatus(null);
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !retryCoords) {
         void queryClient.invalidateQueries({ queryKey: ["chatHistory", farmer?.id] });
       }
       void refreshPlots();
+      if (retryCoords && !controller.signal.aborted) {
+        void sendMessage(trimmed, retryCoords, userMessageId);
+      }
     }
   };
 

@@ -23,6 +23,7 @@ logger = logging.getLogger("agrisaathi.ai.orchestrator")
 
 TOOL_STATUS_LABELS: dict[str, tuple[str, str]] = {
     "get_farm_profile": ("खेत की जानकारी देख रहे हैं...", "Checking your plot details..."),
+    "get_current_device_location": ("फ़ोन की लाइव लोकेशन ले रहे हैं...", "Requesting live phone GPS..."),
     "get_distance_from_farm": ("खेत/स्थान से सड़क की दूरी निकाल रहे हैं...", "Calculating road distance..."),
     "open_google_maps": ("Google Maps रास्ता तैयार कर रहे हैं...", "Preparing Google Maps directions..."),
     "search_latest_news": ("ताज़ा खबरें खोज रहे हैं...", "Searching latest news..."),
@@ -305,6 +306,7 @@ class ChatOrchestrator:
             "quick_replies": meta.get("quick_replies", []),
             "navigate_to": meta.get("navigate_to"),
             "external_action": meta.get("external_action"),
+            "request_location": bool(meta.get("request_location", False)),
             "sources": meta.get("sources", []),
             "used_fallback": bool(meta.get("used_fallback", False)),
         }
@@ -348,6 +350,7 @@ class ChatOrchestrator:
                 "quick_replies": [],
                 "navigate_to": None,
                 "external_action": None,
+                "request_location": False,
                 "sources": [],
                 "used_fallback": False,
             }
@@ -496,6 +499,7 @@ class ChatOrchestrator:
             ),
             "navigate_to": dispatcher.navigate_to,
             "external_action": getattr(dispatcher, "external_action", None),
+            "request_location": bool(getattr(dispatcher, "request_location", False)),
             "sources": dispatcher.sources,
             "used_fallback": False,
         }
