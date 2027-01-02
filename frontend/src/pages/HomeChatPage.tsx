@@ -444,14 +444,6 @@ export const HomeChatPage: React.FC = () => {
               </span>
             </div>
           </div>
-          {speaking && (
-            <button
-              onClick={stopSpeaking}
-              className="shrink-0 rounded-full bg-saffron-50 px-3 py-2 text-xs font-semibold text-saffron-700"
-            >
-              {t(language, "stopRead")}
-            </button>
-          )}
         </header>
 
         {selectedPlot ? (
@@ -646,6 +638,16 @@ export const HomeChatPage: React.FC = () => {
                           <Volume2 className="h-3.5 w-3.5" />
                           {t(language, "readAloud")}
                         </button>
+                        {speaking && (
+                          <button
+                            type="button"
+                            onClick={stopSpeaking}
+                            className="inline-flex items-center gap-1 rounded-full bg-saffron-50 px-2.5 py-0.5 text-xs font-semibold text-saffron-700 hover:bg-saffron-100"
+                          >
+                            <Square className="h-3 w-3 fill-current" />
+                            {t(language, "stopRead")}
+                          </button>
+                        )}
                         {message.used_fallback && (
                           <span className="text-[11px] text-harvest-700">
                             {language === "hi" ? "सीमित सेवा" : "Limited service"}
