@@ -15,6 +15,16 @@ interface SpeechRecognitionInstance {
 
 type SpeechCtor = new () => SpeechRecognitionInstance;
 
+function cleanForSpeech(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 export function useSpeech(language: Language, rate = 1.0) {
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -27,8 +37,10 @@ export function useSpeech(language: Language, rate = 1.0) {
   const speak = useCallback(
     (text: string) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      const cleaned = cleanForSpeech(text);
+      if (!cleaned) return;
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
+      const utter = new SpeechSynthesisUtterance(cleaned);
       const speechLanguage = language === "hi" ? "hi-IN" : "en-IN";
       utter.lang = speechLanguage;
       const voice = window.speechSynthesis

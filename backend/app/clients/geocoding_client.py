@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from app.core.exceptions import ExternalServiceError
+from app.services.up_districts import normalize_up_district
 
 logger = logging.getLogger("agrisaathi.geocoding")
 
@@ -204,3 +205,175 @@ async def get_osrm_road_route(
         "distance_km": round(distance_m / 1000.0, 1),
         "duration_min": max(1, round(time_s / 60.0)) if distance_m > 0 else 0,
     }
+
+
+async def reverse_geocode_location(
+    lat: float,
+    lon: float,
+    *,
+    geoapify_api_key: str = "",
+    timeout_seconds: float = 8.0,
+) -> dict[str, Any]:
+    """Resolve coordinates to UP district, state, and human-readable locality label."""
+    if geoapify_api_key.strip():
+        try:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                resp = await client.get(
+                    "https://api.geoapify.com/v1/geocode/reverse",
+                    params={
+                        "lat": lat,
+                        "lon": lon,
+                        "format": "json",
+                        "apiKey": geoapify_api_key.strip(),
+                    },
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+            results = payload.get("results") if isinstance(payload, dict) else None
+            if isinstance(results, list) and results:
+                r = results[0]
+                raw_district = r.get("county") or r.get("state_district") or r.get("city")
+                district = normalize_up_district(str(raw_district) if raw_district else None) or (
+                    str(raw_district).strip() if raw_district else None
+                )
+                state = str(r.get("state") or "Uttar Pradesh").strip()
+                label = str(r.get("formatted") or "").strip() or None
+                return {"district": district, "state": state, "location_label": label}
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Geoapify reverse geocode failed (%s); falling back to Nominatim", type(exc).__name__)
+
+    headers = {"User-Agent": "Agrisaathi/1.0 (agricultural-assistant)"}
+    try:
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": lat, "lon": lon, "format": "json", "addressdetails": 1},
+                headers=headers,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Nominatim reverse geocode failed (%s)", type(exc).__name__)
+        return {"district": None, "state": "Uttar Pradesh", "location_label": None}
+
+    addr = payload.get("address") if isinstance(payload, dict) else None
+    addr = addr if isinstance(addr, dict) else {}
+    raw_district = (
+        addr.get("state_district")
+        or addr.get("county")
+        or addr.get("city_district")
+        or addr.get("city")
+    )
+    district = normalize_up_district(str(raw_district) if raw_district else None) or (
+        str(raw_district).strip() if raw_district else None
+    )
+    state = str(addr.get("state") or "Uttar Pradesh").strip()
+    parts = [
+        str(addr.get(k)).strip()
+        for k in ("village", "town", "suburb", "city", "state_district", "state")
+        if addr.get(k)
+    ]
+    label = ", ".join(dict.fromkeys(parts)) if parts else (str(payload.get("display_name") or "").strip() or None)
+    return {"district": district, "state": state, "location_label": label}
+
+
+async def search_up_places(
+    query: str,
+    *,
+    geoapify_api_key: str = "",
+    limit: int = 5,
+    timeout_seconds: float = 8.0,
+) -> list[dict[str, Any]]:
+    """Search places in Uttar Pradesh (Nominatim fallback when Geoapify is unconfigured)."""
+    cleaned = query.strip()
+    if not cleaned:
+        return []
+
+    search_text = cleaned if "uttar pradesh" in cleaned.lower() else f"{cleaned}, Uttar Pradesh, India"
+    if geoapify_api_key.strip():
+        try:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                resp = await client.get(
+                    "https://api.geoapify.com/v1/geocode/search",
+                    params={
+                        "text": search_text,
+                        "filter": "countrycode:in",
+                        "limit": limit,
+                        "format": "json",
+                        "apiKey": geoapify_api_key.strip(),
+                    },
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+            results = payload.get("results") if isinstance(payload, dict) else None
+            if isinstance(results, list) and results:
+                out: list[dict[str, Any]] = []
+                for r in results:
+                    try:
+                        lat = float(r["lat"])
+                        lon = float(r["lon"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    raw_d = r.get("county") or r.get("state_district") or r.get("city")
+                    district = normalize_up_district(str(raw_d) if raw_d else None) or (
+                        str(raw_d).strip() if raw_d else "Kanpur Dehat"
+                    )
+                    out.append(
+                        {
+                            "label": str(r.get("formatted") or cleaned),
+                            "district": district,
+                            "state": str(r.get("state") or "Uttar Pradesh"),
+                            "lat": lat,
+                            "lon": lon,
+                        }
+                    )
+                if out:
+                    return out
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Geoapify UP search failed (%s); falling back to Nominatim", type(exc).__name__)
+
+    headers = {"User-Agent": "Agrisaathi/1.0 (agricultural-assistant)"}
+    try:
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": search_text,
+                    "format": "json",
+                    "addressdetails": 1,
+                    "limit": limit,
+                    "countrycodes": "in",
+                },
+                headers=headers,
+            )
+            resp.raise_for_status()
+            rows = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Nominatim UP search failed (%s)", type(exc).__name__)
+        return []
+
+    if not isinstance(rows, list):
+        return []
+
+    suggestions: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            lat = float(r["lat"])
+            lon = float(r["lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        addr = r.get("address") if isinstance(r.get("address"), dict) else {}
+        raw_d = addr.get("state_district") or addr.get("county") or addr.get("city")
+        district = normalize_up_district(str(raw_d) if raw_d else None) or (
+            str(raw_d).strip() if raw_d else "Kanpur Dehat"
+        )
+        suggestions.append(
+            {
+                "label": str(r.get("display_name") or cleaned),
+                "district": district,
+                "state": str(addr.get("state") or "Uttar Pradesh"),
+                "lat": lat,
+                "lon": lon,
+            }
+        )
+    return suggestions

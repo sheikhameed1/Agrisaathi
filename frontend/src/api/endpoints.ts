@@ -8,10 +8,13 @@ import type {
   FarmerProfile,
   FollowUpAlert,
   Language,
+  LocationSuggestion,
   MarketPrice,
   OutcomeItem,
   Plot,
+  ReverseLocationResult,
   SchemeMatch,
+  UPDistrict,
   WeatherResponse,
   PendingAction,
 } from "../types/api";
@@ -61,6 +64,9 @@ export const api = {
     area_unit?: string;
     bigha_to_ha?: number;
     district?: string;
+    state?: string;
+    location_label?: string;
+    location_accuracy?: "approximate" | "gps";
     lat?: number;
     lon?: number;
   }): Promise<AuthSessionResponse> {
@@ -95,6 +101,18 @@ export const api = {
 
   deletePlot(plotId: string): Promise<{ ok: boolean }> {
     return apiFetch(`/plots/${plotId}`, { method: "DELETE" });
+  },
+
+  listUpDistricts(): Promise<UPDistrict[]> {
+    return apiFetch<UPDistrict[]>("/location/districts");
+  },
+
+  searchLocations(q: string): Promise<LocationSuggestion[]> {
+    return apiFetch<LocationSuggestion[]>(`/location/search?q=${encodeURIComponent(q)}`);
+  },
+
+  reverseLocation(lat: number, lon: number): Promise<ReverseLocationResult> {
+    return apiFetch<ReverseLocationResult>(`/location/reverse?lat=${lat}&lon=${lon}`);
   },
 
   listConstraints(plotId?: string): Promise<ConstraintItem[]> {

@@ -3,6 +3,7 @@
 import re
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -40,6 +41,9 @@ class RegisterRequest(BaseModel):
     area_unit: str = Field(default="bigha", pattern="^(bigha|acre|hectare)$")
     bigha_to_ha: Decimal | None = Field(default=Decimal("0.253"), ge=Decimal("0.05"), le=Decimal("1.0"))
     district: str = Field(default="Kanpur Dehat", min_length=2, max_length=80)
+    state: str = Field(default="Uttar Pradesh", min_length=2, max_length=80)
+    location_label: str | None = Field(default=None, max_length=200)
+    location_accuracy: Literal["approximate", "gps"] | None = None
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
 

@@ -122,7 +122,7 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
             "type": "OBJECT",
             "properties": {
                 "commodity": {"type": "STRING", "description": "Crop name: potato, wheat, or paddy"},
-                "district": {"type": "STRING", "description": "District name, default Kanpur Dehat"},
+                "district": {"type": "STRING", "description": "Uttar Pradesh district name; defaults to the selected plot's district"},
             },
         },
     },

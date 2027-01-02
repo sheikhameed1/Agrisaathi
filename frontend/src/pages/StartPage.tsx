@@ -161,8 +161,8 @@ export const StartPage: React.FC = () => {
 
         <p className="mt-6 text-center text-xs text-soil-700/80">
           {language === "hi"
-            ? "कानपुर देहात, उ.प्र. · गेहूँ, धान और आलू"
-            : "Kanpur Dehat, UP · Wheat, Paddy & Potato"}
+            ? "उत्तर प्रदेश · गेहूँ, धान और आलू"
+            : "Uttar Pradesh · Wheat, Paddy & Potato"}
         </p>
       </div>
     </div>

@@ -23,6 +23,8 @@ export interface Plot {
   farmer_id: string;
   name: string;
   district: string;
+  state?: string;
+  location_label?: string | null;
   lat: string | number;
   lon: string | number;
   location_accuracy?: "approximate" | "gps";
@@ -152,6 +154,28 @@ export interface ExternalAction {
   type: "google_maps";
   label: string;
   url: string;
+}
+
+export interface UPDistrict {
+  name: string;
+  lat: number;
+  lon: number;
+}
+
+export interface LocationSuggestion {
+  label: string;
+  district: string;
+  state: string;
+  lat: number;
+  lon: number;
+}
+
+export interface ReverseLocationResult {
+  lat: number;
+  lon: number;
+  district?: string | null;
+  state?: string | null;
+  location_label?: string | null;
 }
 
 export interface ChatMessage {

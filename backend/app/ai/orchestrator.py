@@ -45,7 +45,9 @@ TOOL_STATUS_LABELS: dict[str, tuple[str, str]] = {
 }
 
 
-def _smart_suggestions(*, language: str, crop: str | None, used_tools: set[str]) -> list[str]:
+def _smart_suggestions(*, language: str, crop: str | None, district: str | None, used_tools: set[str]) -> list[str]:
+    place_hi = district or "उत्तर प्रदेश"
+    place_en = district or "Uttar Pradesh"
     if language == "hi":
         crop_hi = {"potato": "आलू", "wheat": "गेहूँ", "paddy": "धान"}.get(crop or "", "फसल")
         if "get_market_prices" in used_tools or "compare_markets" in used_tools:
@@ -54,7 +56,7 @@ def _smart_suggestions(*, language: str, crop: str | None, used_tools: set[str])
             return ["क्या आज छिड़काव कर सकते हैं?", f"{crop_hi} का मंडी भाव क्या है?", "आज का निर्णय कार्ड दिखाएं"]
         if "calculate_sell_or_store" in used_tools:
             return ["मेरा न्यूनतम भाव बदलकर जांचें", "कौन सी सरकारी योजना मिलेगी?", "कल याद दिला दें"]
-        return [f"आज {crop_hi} बेचूँ या रखूँ?", "कानपुर देहात में मंडी भाव क्या हैं?", "मौसम और सिंचाई सलाह दें"]
+        return [f"आज {crop_hi} बेचूँ या रखूँ?", f"{place_hi} में मंडी भाव क्या हैं?", "मौसम और सिंचाई सलाह दें"]
 
     crop_en = {"potato": "potato", "wheat": "wheat", "paddy": "paddy"}.get(crop or "", "crop")
     if "get_market_prices" in used_tools or "compare_markets" in used_tools:
@@ -63,7 +65,7 @@ def _smart_suggestions(*, language: str, crop: str | None, used_tools: set[str])
         return ["Is spraying safe today?", f"Check {crop_en} mandi prices", "Show today's advice card"]
     if "calculate_sell_or_store" in used_tools:
         return ["Re-run with a different minimum price", "Which schemes apply to me?", "Remind me tomorrow"]
-    return [f"Sell or store my {crop_en}?", "Mandi prices in Kanpur Dehat", "Weather & irrigation check"]
+    return [f"Sell or store my {crop_en}?", f"Mandi prices in {place_en}", "Weather & irrigation check"]
 
 
 async def _yield_word_chunks(text: str, delay_s: float = 0.015) -> AsyncIterator[str]:
@@ -495,6 +497,7 @@ class ChatOrchestrator:
             "quick_replies": _smart_suggestions(
                 language=language,
                 crop=plot.get("crop") if plot else None,
+                district=plot.get("district") if plot else None,
                 used_tools=used_tools,
             ),
             "navigate_to": dispatcher.navigate_to,

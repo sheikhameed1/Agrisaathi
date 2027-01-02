@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from app.services.up_districts import normalize_up_district
+
 logger = logging.getLogger("agrisaathi.clients.agmarknet")
 
 
@@ -41,12 +43,13 @@ class AgmarknetClient:
         if not self.api_key:
             raise RuntimeError("DATA_GOV_API_KEY is not configured")
 
+        normalized_district = normalize_up_district(district) or district
         params: dict[str, str | int] = {
             "api-key": self.api_key,
             "format": "json",
             "limit": limit,
             "filters[state]": state,
-            "filters[district]": district,
+            "filters[district]": normalized_district,
         }
         if commodity:
             params["filters[commodity]"] = commodity

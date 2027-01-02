@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MapPin, Plus, Trash2, Undo2 } from "lucide-react";
 import { api } from "../api/endpoints";
+import { LocationPicker, type SelectedLocation } from "../components/common/LocationPicker";
 import { Badge, EmptyState, ErrorBanner, LoadingState } from "../components/common/States";
 import { AppShell } from "../components/layout/AppShell";
 import { useApp } from "../context/AppContext";
@@ -20,9 +21,17 @@ export const FarmPage: React.FC = () => {
   const [areaUnit, setAreaUnit] = useState<"bigha" | "acre" | "hectare" | "">("");
   const [bighaFactor, setBighaFactor] = useState("");
   const [editing, setEditing] = useState<Plot | null>(null);
-  const [editValues, setEditValues] = useState<Record<string, string | boolean>>({});
+  const [editValues, setEditValues] = useState<Record<string, string | number | boolean>>({});
   const [qty, setQty] = useState("");
   const [harvested, setHarvested] = useState(false);
+  const [addLocation, setAddLocation] = useState<SelectedLocation>({
+    district: "Kanpur Dehat",
+    state: "Uttar Pradesh",
+    location_label: "Kanpur Dehat, Uttar Pradesh",
+    lat: 26.38,
+    lon: 79.95,
+    location_accuracy: "approximate",
+  });
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [locationBusyPlot, setLocationBusyPlot] = useState<string | null>(null);
@@ -43,6 +52,12 @@ export const FarmPage: React.FC = () => {
       await api.createPlot({
         name: name.trim(),
         crop,
+        district: addLocation.district,
+        state: addLocation.state,
+        location_label: addLocation.location_label,
+        location_accuracy: addLocation.location_accuracy,
+        lat: addLocation.lat,
+        lon: addLocation.lon,
         area_value: Number(areaVal),
         area_unit: areaUnit,
         bigha_to_ha: areaUnit === "bigha" ? Number(bighaFactor || "0.253") : undefined,
@@ -93,6 +108,11 @@ export const FarmPage: React.FC = () => {
       name: plot.name,
       crop: plot.crop,
       district: plot.district,
+      state: plot.state || "Uttar Pradesh",
+      location_label: plot.location_label || `${plot.district}, Uttar Pradesh`,
+      location_accuracy: plot.location_accuracy || "approximate",
+      lat: Number(plot.lat),
+      lon: Number(plot.lon),
       variety: plot.variety ?? "",
       sowing_date: plot.sowing_date ?? "",
       cash_by: plot.cash_by ?? "",
@@ -247,7 +267,14 @@ export const FarmPage: React.FC = () => {
               <input type="checkbox" checked={harvested} onChange={(e) => setHarvested(e.target.checked)} className="h-4 w-4 accent-leaf-600" />
               {language === "hi" ? "फसल कट / खुद चुकी है" : "Already harvested"}
             </label>
-            <button type="submit" className="rounded-xl bg-leaf-600 py-2.5 text-sm font-bold text-white">
+            <div className="col-span-full">
+              <LocationPicker
+                language={language}
+                value={addLocation}
+                onChange={setAddLocation}
+              />
+            </div>
+            <button type="submit" className="col-span-full rounded-xl bg-leaf-600 py-2.5 text-sm font-bold text-white">
               {t(language, "confirm")}
             </button>
           </form>
@@ -273,12 +300,30 @@ export const FarmPage: React.FC = () => {
               <option value="wheat">{cropLabel(language, "wheat")}</option>
               <option value="paddy">{cropLabel(language, "paddy")}</option>
             </select>
-            <input
-              value={String(editValues.district)}
-              onChange={(e) => setEditValues((v) => ({ ...v, district: e.target.value }))}
-              placeholder={language === "hi" ? "जिला" : "District"}
-              className="rounded-xl border border-soil-800/20 px-3 py-2.5 text-sm"
-            />
+            <div className="col-span-full">
+              <LocationPicker
+                language={language}
+                value={{
+                  district: String(editValues.district || "Kanpur Dehat"),
+                  state: String(editValues.state || "Uttar Pradesh"),
+                  location_label: String(editValues.location_label || editValues.district || "Uttar Pradesh"),
+                  lat: Number(editValues.lat ?? 26.38),
+                  lon: Number(editValues.lon ?? 79.95),
+                  location_accuracy: (editValues.location_accuracy as "approximate" | "gps") || "approximate",
+                }}
+                onChange={(loc) =>
+                  setEditValues((v) => ({
+                    ...v,
+                    district: loc.district,
+                    state: loc.state,
+                    location_label: loc.location_label,
+                    lat: loc.lat,
+                    lon: loc.lon,
+                    location_accuracy: loc.location_accuracy,
+                  }))
+                }
+              />
+            </div>
             <input
               value={String(editValues.variety ?? "")}
               onChange={(e) => setEditValues((v) => ({ ...v, variety: e.target.value }))}
@@ -424,7 +469,7 @@ export const FarmPage: React.FC = () => {
                 </div>
                 <p className="mt-2 text-xs text-soil-800/70">
                   {t(language, p.location_accuracy === "gps" ? "preciseLocation" : "approximateLocation")} ·{" "}
-                  {Number(p.lat).toFixed(5)}, {Number(p.lon).toFixed(5)}
+                  {p.location_label || `${p.district}, Uttar Pradesh`} ({Number(p.lat).toFixed(4)}, {Number(p.lon).toFixed(4)})
                 </p>
                 <p className="mt-1 text-[11px] text-soil-800/60">{t(language, "gpsMustBeAtFarm")}</p>
                 <div className="mt-3 flex gap-2">

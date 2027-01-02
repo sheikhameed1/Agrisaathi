@@ -24,6 +24,9 @@ ConstraintType = Literal[
 class PlotCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     district: str = Field(default="Kanpur Dehat", min_length=2, max_length=80)
+    state: str = Field(default="Uttar Pradesh", min_length=2, max_length=80)
+    location_label: str | None = Field(default=None, max_length=200)
+    location_accuracy: Literal["approximate", "gps"] | None = None
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
     crop: CropType
@@ -53,6 +56,9 @@ class PlotCreateRequest(BaseModel):
 class PlotUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     district: str | None = Field(default=None, min_length=2, max_length=80)
+    state: str | None = Field(default=None, min_length=2, max_length=80)
+    location_label: str | None = Field(default=None, max_length=200)
+    location_accuracy: Literal["approximate", "gps"] | None = None
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
     crop: CropType | None = None
@@ -84,6 +90,8 @@ class PlotResponse(BaseModel):
     farmer_id: UUID
     name: str
     district: str
+    state: str = "Uttar Pradesh"
+    location_label: str | None = None
     lat: Decimal
     lon: Decimal
     location_accuracy: Literal["approximate", "gps"] = "approximate"

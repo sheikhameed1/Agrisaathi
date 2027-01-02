@@ -1,5 +1,6 @@
 """FastAPI application factory for Agrisaathi."""
 
+import asyncio
 import logging
 import time
 import uuid
@@ -13,6 +14,7 @@ from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
+from app.db.migrate import run_migrations
 from app.db.pool import close_pool, init_pool
 
 logger = logging.getLogger("agrisaathi.http")
@@ -28,6 +30,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     else:
         logger.warning("GEMINI_API_KEY is not configured; chat requests will report AI unavailable")
     try:
+        if settings.app_env != "test":
+            applied = await asyncio.to_thread(run_migrations, settings.database_url)
+            if applied:
+                logger.info("Applied DB migrations on startup: %s", applied)
         await init_pool(
             dsn=settings.database_url,
             min_size=settings.db_pool_min_size,

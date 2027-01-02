@@ -5,13 +5,14 @@ import pytest
 
 from app.ai.tools import ToolDispatcher
 from app.clients import geocoding_client, news_client
-from app.clients.geocoding_client import GeoapifyGeocodingClient
+from app.clients.geocoding_client import GeoapifyGeocodingClient, reverse_geocode_location
 from app.core.config import Settings
 from app.core.exceptions import ExternalServiceError
 from app.schemas.auth import RegisterRequest
 from app.schemas.decision import ChatRequest
 from app.schemas.plot import PlotUpdateRequest
 from app.services.geospatial import great_circle_distance_km
+from app.services.up_districts import UP_DISTRICTS, get_up_district_center, normalize_up_district
 
 
 def test_great_circle_distance_is_zero_for_same_point() -> None:
@@ -334,3 +335,46 @@ async def test_dispatcher_uses_nominatim_and_osrm_without_geoapify_key(
     nom_params = observed_queries[0]["params"]
     assert isinstance(nom_params, dict)
     assert "Kanpur Dehat" not in str(nom_params["q"])
+
+
+def test_up_districts_list_and_normalization() -> None:
+    assert len(UP_DISTRICTS) == 75
+    assert normalize_up_district("Bareilly District") == "Bareilly"
+    assert normalize_up_district("Allahabad") == "Prayagraj"
+    assert normalize_up_district("Faizabad") == "Ayodhya"
+    assert get_up_district_center("Lucknow") == (26.8467, 80.9462)
+
+
+@pytest.mark.asyncio
+async def test_reverse_geocode_location_extracts_up_district(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeReverseResponse:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict[str, object]:
+            return {
+                "address": {
+                    "suburb": "Peer Bahoda",
+                    "city": "Bareilly",
+                    "state_district": "Bareilly District",
+                    "state": "Uttar Pradesh",
+                }
+            }
+
+    class FakeAsyncClient:
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            pass
+
+        async def get(self, _url: str, *, params: dict[str, object], headers: dict[str, str]) -> FakeReverseResponse:
+            return FakeReverseResponse()
+
+    monkeypatch.setattr(geocoding_client.httpx, "AsyncClient", lambda **_kwargs: FakeAsyncClient())
+    resolved = await reverse_geocode_location(28.36, 79.43)
+    assert resolved["district"] == "Bareilly"
+    assert resolved["state"] == "Uttar Pradesh"
+    assert "Bareilly" in str(resolved["location_label"])

@@ -291,7 +291,7 @@ export const HomeChatPage: React.FC = () => {
           if (assistantText) speak(assistantText);
         }
       } else {
-        if (assistantText) speak(assistantText);
+        if (assistantText) speak(stripMarkdown(assistantText));
         if (navigateTo) navigate(`/${navigateTo}`);
       }
     } catch (err) {

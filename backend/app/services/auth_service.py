@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.clients.geocoding_client import reverse_geocode_location
 from app.core.config import Settings
 from app.core.exceptions import ConflictError, ForbiddenError, UnauthorizedError
 from app.core.security import (
@@ -19,6 +20,7 @@ from app.repositories.domain_repos import ChatRepository, ConstraintRepository, 
 from app.repositories.plot_repo import PlotRepository
 from app.schemas.auth import FarmerProfile, RegisterRequest
 from app.services.unit_converter import convert_to_hectares
+from app.services.up_districts import get_up_district_center, normalize_up_district
 
 
 class AuthService:
@@ -50,14 +52,40 @@ class AuthService:
                 else None
             )
             plot_name = f"{req.crop.capitalize()} Plot"
+            district = normalize_up_district(req.district) or req.district.strip()
+            state = req.state.strip() if req.state else "Uttar Pradesh"
+            location_label = req.location_label
+            accuracy = req.location_accuracy or ("gps" if req.lat is not None else "approximate")
+
+            if req.lat is not None and req.lon is not None:
+                lat_val = req.lat
+                lon_val = req.lon
+                if "district" not in req.model_fields_set and not location_label:
+                    resolved = await reverse_geocode_location(
+                        req.lat,
+                        req.lon,
+                        geoapify_api_key=self.settings.geoapify_api_key,
+                    )
+                    if resolved.get("district"):
+                        district = str(resolved["district"])
+                    if resolved.get("state"):
+                        state = str(resolved["state"])
+                    if resolved.get("location_label"):
+                        location_label = str(resolved["location_label"])
+            else:
+                center = get_up_district_center(district)
+                lat_val, lon_val = center if center else (self.settings.default_lat, self.settings.default_lon)
+
             await self.plot_repo.create_plot(
                 {
                     "farmer_id": farmer["id"],
                     "name": plot_name,
-                    "district": req.district,
-                    "lat": Decimal(str(req.lat if req.lat is not None else self.settings.default_lat)),
-                    "lon": Decimal(str(req.lon if req.lon is not None else self.settings.default_lon)),
-                    "location_accuracy": "gps" if req.lat is not None else "approximate",
+                    "district": district,
+                    "state": state,
+                    "location_label": location_label,
+                    "lat": Decimal(str(lat_val)),
+                    "lon": Decimal(str(lon_val)),
+                    "location_accuracy": accuracy,
                     "crop": req.crop,
                     "variety": None,
                     "sowing_date": None,

@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Check, HelpCircle, MapPin, Mic, MicOff, Pencil, RotateCcw, Volume2 } from "lucide-react";
+import { ArrowLeft, Check, HelpCircle, Mic, MicOff, Pencil, RotateCcw, Volume2 } from "lucide-react";
 import { api } from "../api/endpoints";
 import { LargePinKeypad } from "../components/auth/LargePinKeypad";
+import { LocationPicker, type SelectedLocation } from "../components/common/LocationPicker";
 import {
   LeafLogo,
   PlotKachchaIcon,
@@ -15,7 +16,6 @@ import { useApp } from "../context/AppContext";
 import { useSpeech } from "../hooks/useSpeech";
 import { t } from "../i18n/strings";
 import type { CropType } from "../types/api";
-import { getCurrentLocation, type Coordinates } from "../utils/geolocation";
 
 const TOTAL_STEPS = 5;
 
@@ -31,10 +31,14 @@ export const SetupWizardPage: React.FC = () => {
   const [crop, setCrop] = useState<CropType | "">("");
   const [bighaKind, setBighaKind] = useState<"pucca" | "kachcha" | "unknown">("unknown");
   const [areaValue, setAreaValue] = useState("");
-  const [district, setDistrict] = useState("Kanpur Dehat");
-  const [location, setLocation] = useState<Coordinates | null>(null);
-  const [locationMessage, setLocationMessage] = useState<string | null>(null);
-  const [locationBusy, setLocationBusy] = useState(false);
+  const [selectedLoc, setSelectedLoc] = useState<SelectedLocation>({
+    district: "Kanpur Dehat",
+    state: "Uttar Pradesh",
+    location_label: "Kanpur Dehat, Uttar Pradesh",
+    lat: 26.38,
+    lon: 79.95,
+    location_accuracy: "approximate",
+  });
   const [helperMode, setHelperMode] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [spokenPreview, setSpokenPreview] = useState<string | null>(null);
@@ -59,19 +63,6 @@ export const SetupWizardPage: React.FC = () => {
         ];
 
   const bighaFactor = bighaKind === "kachcha" ? 0.084 : 0.253;
-
-  const captureLocation = async () => {
-    setLocationBusy(true);
-    setLocationMessage(null);
-    try {
-      setLocation(await getCurrentLocation());
-      setLocationMessage(t(language, "locationSaved"));
-    } catch {
-      setLocationMessage(t(language, "locationPermissionError"));
-    } finally {
-      setLocationBusy(false);
-    }
-  };
 
   const handleVoiceResult = (text: string) => {
     setSpokenPreview(text);
@@ -119,7 +110,12 @@ export const SetupWizardPage: React.FC = () => {
         pin,
         language,
         crop: crop || undefined,
-        district: district.trim() || "Kanpur Dehat",
+        district: selectedLoc.district,
+        state: selectedLoc.state,
+        location_label: selectedLoc.location_label,
+        location_accuracy: selectedLoc.location_accuracy,
+        lat: selectedLoc.lat,
+        lon: selectedLoc.lon,
         ...(bighaKind === "unknown"
           ? {}
           : {
@@ -127,7 +123,6 @@ export const SetupWizardPage: React.FC = () => {
               area_unit: "bigha",
               bigha_to_ha: bighaFactor,
             }),
-        ...(location ? { lat: location.lat, lon: location.lon } : {}),
       });
       setSessionFarmer(res.farmer);
       navigate("/");
@@ -147,7 +142,7 @@ export const SetupWizardPage: React.FC = () => {
     (step === 1 && phoneValid) ||
     (step === 2 && pin.length === 6) ||
     (step === 3 && crop !== "") ||
-    (step === 4 && areaValid && district.trim().length >= 2);
+    (step === 4 && areaValid && selectedLoc.district.trim().length >= 2);
 
   const goNext = () => {
     setSpokenPreview(null);
@@ -376,54 +371,26 @@ export const SetupWizardPage: React.FC = () => {
               </div>
 
               {(manualOpen || bighaKind !== "unknown") && (
-                <div className="grid grid-cols-2 gap-3 rounded-2xl bg-cream-50 p-3">
-                  <div>
-                    <label className="text-[11px] font-semibold text-soil-700">
-                      {language === "hi" ? "कितने बीघा?" : "How many bigha?"}
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.1"
-                      value={areaValue}
-                      onChange={(e) => setAreaValue(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-soil-200 bg-white px-3 py-2 text-base font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-semibold text-soil-700">
-                      {language === "hi" ? "ज़िला" : "District"}
-                    </label>
-                    <input
-                      type="text"
-                      value={district}
-                      onChange={(e) => setDistrict(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-soil-200 bg-white px-3 py-2 text-sm font-semibold"
-                    />
-                  </div>
+                <div className="rounded-2xl bg-cream-50 p-3">
+                  <label className="text-[11px] font-semibold text-soil-700">
+                    {language === "hi" ? "कितने बीघा?" : "How many bigha?"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0.1"
+                    value={areaValue}
+                    onChange={(e) => setAreaValue(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-soil-200 bg-white px-3 py-2 text-base font-bold"
+                  />
                 </div>
               )}
 
-              <div className="rounded-2xl border border-leaf-600/20 bg-leaf-50/50 p-3">
-                <button
-                  type="button"
-                  onClick={() => void captureLocation()}
-                  disabled={locationBusy}
-                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-leaf-800 disabled:opacity-60"
-                >
-                  <MapPin className="h-4 w-4" />
-                  {locationBusy ? t(language, "gettingLocation") : t(language, "usePhoneLocation")}
-                </button>
-                <p className="mt-2 text-center text-xs text-soil-700">
-                  {locationMessage ??
-                    (location
-                      ? t(language, "preciseLocation")
-                      : t(language, "approximateLocation"))}
-                </p>
-                <p className="mt-1 text-center text-[11px] text-soil-700/70">
-                  {t(language, "gpsMustBeAtFarm")}
-                </p>
-              </div>
+              <LocationPicker
+                language={language}
+                value={selectedLoc}
+                onChange={setSelectedLoc}
+              />
             </div>
           )}
 
